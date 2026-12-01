@@ -57,6 +57,7 @@ test('reviewed retrieval preserves document references and excludes sample evide
     assert.deepEqual(service.preview(employee, sourceId), { status: 'not_found' })
 
     seed(store, 'reviewed', 2)
+    assert.deepEqual(store.searchSamples('试听交接'), [])
     const result = service.retrieve({ viewer: employee, query: '试听交接' })
     assert.equal(result.matchStatus, 'candidates')
     assert.equal(result.documents[0]?.kind, 'policy')

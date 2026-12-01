@@ -21,6 +21,17 @@ npm test
 
 本地接口及联调约定见 [API 契约](API_CONTRACT.md#八知识库包接口)。
 
+## 查资料和核对版本
+
+```powershell
+npm run knowledge:search -- "孩子试听时间有冲突怎么换" --samples
+npm run knowledge:search -- "试听安排" --campus "武汉校区" --format online
+```
+
+默认查询按员工角色读取已审核资料和已发布的共享经验。加 `--samples` 单独查样例。结果包含命中的章节、版本、引用和原文。导入新内容时递增资料版本，校区和试听形式未核定时可标记为 `unknown`。旧资料需作废时按版本撤回，便于已有引用正确失效。
+
+本机业务素材按来源保存在 Git 忽略的 `.data/academic-corpus/`。复现本机整理流程可查看目录内的资料台账和 `Prepare.ps1`。团队成员可以用仓库自带的脱敏样例运行自动化测试，并单独导入有权使用的业务资料。
+
 ## 验证共享经验
 
 使用临时库执行 `npm test -w @leader/knowledge`，其中包含从已审核来源创建经验、发布、按员工角色搜索和撤回的完整示例。联合调试时依次调用 `KnowledgeService.preview` 核对来源、`saveMemoryDraft` 保存经验、`publishMemory` 发布，最后用 `retrieve` 和 `preview` 验证员工看到的内容。对写接口重试时保留原请求 ID。

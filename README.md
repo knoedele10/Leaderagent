@@ -66,6 +66,9 @@ npm run knowledge:import -- ./path/to/doc.md
 
 # 单独运行知识库单测（在内存库中执行，不污染 .data/）
 npm test -w @leader/knowledge
+
+# 查询本地样例资料和来源
+npm run knowledge:search -- "预约试听前要核实哪些信息？" --samples
 ```
 
 ---

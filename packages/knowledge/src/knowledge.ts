@@ -246,14 +246,18 @@ export class KnowledgeStore {
   }
 
   search(query: string, conditions: SearchConditions = {}): KnowledgePassage[] {
-    return [...this.rankedPassages(buildMatch(query), conditions, false, retrievalLimit)];
+    return [...this.rankedPassages(buildMatch(query), conditions, null, retrievalLimit)];
+  }
+
+  searchSamples(query: string, conditions: SearchConditions = {}): KnowledgePassage[] {
+    return [...this.rankedPassages(buildMatch(query), conditions, "sample", retrievalLimit)];
   }
 
   searchReviewed(query: string, conditions: SearchConditions) {
-    return selectScopedMatches(this.rankedPassages(buildMatch(query), conditions, true, -1), conditions);
+    return selectScopedMatches(this.rankedPassages(buildMatch(query), conditions, "reviewed", -1), conditions);
   }
 
-  private *rankedPassages(match: string, conditions: SearchConditions, reviewedOnly: boolean, limit: number) {
+  private *rankedPassages(match: string, conditions: SearchConditions, status: KnowledgePassage["status"] | null, limit: number) {
     if (!match) return;
     const rows = this.db.prepare(`
       SELECT ${selectedPassage}, d.scope_json AS scopeJson
@@ -261,13 +265,13 @@ export class KnowledgeStore {
       JOIN knowledge_passages p ON p.row_id = knowledge_search.rowid
       JOIN knowledge_documents d ON d.document_id = p.document_id AND d.version = p.version
       WHERE knowledge_search MATCH ? AND d.active = 1 AND d.withdrawn = 0
-        AND (? = 0 OR d.status = 'reviewed')
+        AND (? IS NULL OR d.status = ?)
         AND (? IS NULL OR COALESCE(json_extract(d.scope_json, '$.campus.kind'), 'unknown') <> 'specific'
           OR EXISTS (SELECT 1 FROM json_each(d.scope_json, '$.campus.names') WHERE value = ?))
         AND (? IS NULL OR COALESCE(json_extract(d.scope_json, '$.format'), 'unknown') IN ('unknown', 'any', ?))
       ORDER BY bm25(knowledge_search, 3.0, 2.0, 1.0), p.row_id
       LIMIT ?
-    `).iterate(match, reviewedOnly ? 1 : 0, conditions.campus ?? null, conditions.campus ?? null, conditions.format ?? null, conditions.format ?? null, limit);
+    `).iterate(match, status, status, conditions.campus ?? null, conditions.campus ?? null, conditions.format ?? null, conditions.format ?? null, limit);
     for (const row of rows) yield toPassage(row);
   }
 

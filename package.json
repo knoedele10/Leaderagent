@@ -15,7 +15,8 @@
     "build": "npm run build:deps && npm run build -w @leader/backend && npm run build -w @leader/frontend",
     "test": "npm run build:deps && npm run test --workspaces --if-present",
     "knowledge:init": "npm run knowledge:init -w @leader/knowledge",
-    "knowledge:import": "npm run knowledge:import -w @leader/knowledge --"
+    "knowledge:import": "npm run knowledge:import -w @leader/knowledge --",
+    "knowledge:search": "npm run knowledge:search -w @leader/knowledge --"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

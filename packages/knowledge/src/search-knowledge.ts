@@ -10,6 +10,7 @@ function main(args: string[]) {
     args,
     allowPositionals: true,
     options: {
+      db: { type: 'string' },
       samples: { type: 'boolean' },
       campus: { type: 'string' },
       format: { type: 'string' },
@@ -18,10 +19,10 @@ function main(args: string[]) {
   const query = positionals.join(' ').trim()
   const format = values.format
   if (!query || (format !== undefined && format !== 'online' && format !== 'offline')) {
-    throw new Error('用法：npm run knowledge:search -- "问题" [--samples] [--campus 校区名称] [--format online|offline]')
+    throw new Error('用法：npm run knowledge:search -- "问题" [--db 数据库路径] [--samples] [--campus 校区名称] [--format online|offline]')
   }
   const conditions: SearchConditions = { campus: values.campus?.trim() || undefined, format }
-  const db = openDatabase()
+  const db = openDatabase(values.db)
   try {
     if (values.samples) {
       const matches = new KnowledgeStore(db).searchSamples(query, conditions).map(documentCitation)

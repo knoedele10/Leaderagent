@@ -1,4 +1,4 @@
-import type { KnowledgeCondition, KnowledgeScope, SearchConditions } from './contracts.js'
+import type { KnowledgeCondition, KnowledgeEvidenceKind, KnowledgeScope, SearchConditions } from './contracts.js'
 
 export const retrievalLimit = 6
 
@@ -64,7 +64,7 @@ export function decodeScope(raw: string): KnowledgeScope {
   }
 }
 
-export function selectScopedMatches<T extends { scope?: KnowledgeScope }>(
+export function selectScopedMatches<T extends { scope?: KnowledgeScope; kind?: KnowledgeEvidenceKind }>(
   ranked: Iterable<T>,
   conditions: SearchConditions,
 ): { hits: T[]; missingConditions: KnowledgeCondition[] } {
@@ -77,6 +77,9 @@ export function selectScopedMatches<T extends { scope?: KnowledgeScope }>(
     const specificFormat = format === 'online' || format === 'offline'
     if (specificCampus && conditions.campus && !campus.names.includes(conditions.campus)) continue
     if (specificFormat && conditions.format && format !== conditions.format) continue
+    const requiresVerifiedScope = match.kind === 'policy' || match.kind === 'judgment'
+    if (requiresVerifiedScope && conditions.campus && !specificCampus && campus?.kind !== 'all') continue
+    if (requiresVerifiedScope && conditions.format && !specificFormat && format !== 'any') continue
 
     const needsCampus = specificCampus && !conditions.campus
     const needsFormat = specificFormat && !conditions.format

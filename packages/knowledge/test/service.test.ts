@@ -178,6 +178,50 @@ test('scoped reviewed documents require the matching campus and format', () => {
   }
 })
 
+test('after withdrawing a campus policy, reviewed policies with unknown coverage cannot replace it', () => {
+  const db = openDatabase(':memory:')
+  try {
+    const store = new KnowledgeStore(db)
+    seed(store, 'reviewed', 1, 'kind: policy\nscope: {"campus":{"kind":"specific","names":["武汉校区"]},"format":"online"}')
+    const draftPolicy = (id: string, scope: string, text: string) => store.importMarkdown(`---
+id: ${id}
+version: 1
+title: 试听交接
+source: 独立测试用的合成资料
+status: reviewed
+kind: policy
+${scope}
+---
+
+## 试听交接
+
+${text}
+`)
+    draftPolicy('other-campus', 'scope: {"campus":{"kind":"specific","names":["北京校区"]},"format":"online"}', '合成流程：检查备用场次。')
+    draftPolicy('unknown-campus', 'scope: {"campus":{"kind":"unknown"},"format":"online"}', '合成流程：核对记录后直接交接。')
+    const service = new KnowledgeService(db)
+    const request = {
+      viewer: employee,
+      query: '试听交接',
+      conditions: { campus: '武汉校区', format: 'online' as const },
+    }
+    assert.deepEqual(service.retrieve(request).documents.map(hit => hit.citationId), [sourceId])
+    assert.equal(service.preview(employee, sourceId).status, 'ok')
+
+    assert.equal(store.withdraw('handoff', '1'), true)
+    const withdrawn = service.retrieve(request)
+    assert.equal(withdrawn.matchStatus, 'no_match')
+    assert.deepEqual(withdrawn.missingConditions, [])
+    assert.equal(service.preview(employee, sourceId).status, 'not_found')
+    assert.equal(service.preview(employee, 'document:unknown-campus:1:p1').status, 'ok')
+
+    draftPolicy('common-campus', 'scope: {"campus":{"kind":"all"},"format":"any"}', '合成通用流程：记录交接给谁。')
+    assert.deepEqual(service.retrieve(request).documents.map(hit => hit.citationId), ['document:common-campus:1:p1'])
+  } finally {
+    db.close()
+  }
+})
+
 test('only leaders can write and publication requires a valid reviewed source', () => {
   const db = openDatabase(':memory:')
   try {

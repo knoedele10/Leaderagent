@@ -1,0 +1,25 @@
+{
+  "name": "leader-agent-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build:deps": "npm run build -w @leader/shared && npm run build -w @leader/knowledge",
+    "check": "npm run build:deps && npm run check --workspaces",
+    "build": "npm run build:deps && npm run build -w @leader/backend && npm run build -w @leader/frontend",
+    "test": "npm run build:deps && npm run test --workspaces --if-present",
+    "knowledge:init": "npm run knowledge:init -w @leader/knowledge",
+    "knowledge:import": "npm run knowledge:import -w @leader/knowledge --"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.6",
+    "typescript": "5.9.3"
+  }
+}

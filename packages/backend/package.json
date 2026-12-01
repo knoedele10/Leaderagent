@@ -1,0 +1,16 @@
+{
+  "name": "@leader/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "check": "tsc --noEmit",
+    "build": "tsc",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@leader/knowledge": "*",
+    "@leader/shared": "*"
+  }
+}

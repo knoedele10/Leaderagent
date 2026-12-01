@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { openDatabase } from "./database.js";
 import { KnowledgeStore } from "./knowledge.js";
+import { KnowledgeService } from "./service.js";
 
 function main(args: string[]): void {
   if (args.length === 1 && args[0] === "--init") {
     const db = openDatabase();
     try {
-      new KnowledgeStore(db);
-      console.log("已初始化空知识库");
+      new KnowledgeService(db);
+      console.log("知识库结构已就绪");
     } finally {
       db.close();
     }

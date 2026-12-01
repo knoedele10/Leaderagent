@@ -109,3 +109,19 @@
 
 - `retrieve({ viewer, query, conditions? })`：透传 `{ userId, role }`，返回前端可展示的 `citations`（以及仅向 `leader` 返回的 `leaderTrace`）。
 - `preview(viewer, citationId)`：按角色校验 `private` 与撤回状态，分别返回 `ok` / `forbidden` / `not_found`。
+
+## 八、知识库包接口
+
+后端可在适配器内用 `new KnowledgeService(openDatabase())` 初始化知识库。服务调用是同步 TypeScript 接口，由适配器封装到现有异步 `KnowledgePort`。调用方从登录态派生操作者身份，引用 ID 作为不透明字符串透传。
+
+| 方法 | 输入 | 返回 |
+| --- | --- | --- |
+| `retrieve` | `{ viewer, query, conditions? }`，条件支持 `campus`、`format` | `{ documents, memories, matchStatus, missingConditions }`。命中项带引用 ID、类别、可见性和文本，私密经验仅领导可见。 |
+| `preview` | `(viewer, citationId)` | `ok` 与详情、`forbidden` 或 `not_found`。经验详情带适用条件、例外和出处。 |
+| `saveMemoryDraft` | `{ actor, requestId, memoryId?, expectedRevision?, kind, title, conclusion, sourceCitationIds, applicability?, exceptions?, scope?, visibility }` | `{ memoryId, revision, status: 'draft' }` |
+| `publishMemory` | `{ actor, requestId, memoryId, revision }` | `{ memoryId, revision, status: 'published', citationId }` |
+| `withdrawMemory` | `{ actor, requestId, memoryId, expectedRevision, reason }` | `{ memoryId, revision, status: 'withdrawn' }` |
+
+写操作只接受 `leader`。权限、版本冲突、来源不可用等通过 `KnowledgeWriteError.code` 区分。同一操作者针对同一操作重试相同请求 ID 和参数时，返回首次成功结果。换参复用请求 ID 会报冲突。发布需要已审核的资料引用。依赖已替换制度的经验退出新检索，仍可按权限回查。撤回关闭该经验的所有版本；换版后的旧引用受当前可见性及原出处约束。
+
+适配器应分别处理制度、事实、案例和判断，限制私密经验流入面向员工的回答。候选命中不代表答案有依据，回答侧仍需核对原文是否支持结论。个体学员实时状态由业务系统提供。后端接入深聊确认或复盘纠错时，先准备经确认的脱敏出处，再用固定请求 ID 调用经验发布流程。

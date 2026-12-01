@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync, linkSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 import type { SearchConditions } from './contracts.js'
 import { openDatabase } from './database.js'
 import { KnowledgeService } from './service.js'
@@ -39,11 +41,8 @@ function parseCases(raw: string): PilotCase[] {
   return cases
 }
 
-function main(args: string[]) {
-  if (args.length !== 1 || !args[0]) throw new Error('用法：npm run knowledge:pilot-check -- <验收 JSON 路径>')
-  const filename = resolve(process.env.INIT_CWD || process.cwd(), args[0])
-  const cases = parseCases(readFileSync(filename, 'utf8'))
-  const db = openDatabase()
+function checkDatabase(cases: PilotCase[], databasePath?: string) {
+  const db = openDatabase(databasePath)
   try {
     const service = new KnowledgeService(db)
     const viewer = { userId: 'pilot-check', role: 'employee' } as const
@@ -62,15 +61,61 @@ function main(args: string[]) {
     })
     db.exec('COMMIT')
     const evidenceReady = checks.every(check => check.status === 'matched' || check.status === 'manual_review')
-    console.log(JSON.stringify({ evidenceReady, checks }, null, 2))
-    if (!evidenceReady) process.exitCode = 1
+    return { evidenceReady, checks }
   } finally {
     db.close()
   }
 }
 
+async function checkSnapshot(cases: PilotCase[], target: string, manifestSha256: string) {
+  if (existsSync(target)) throw new Error('快照路径已存在，请指定新文件。')
+  const stagingDirectory = mkdtempSync(join(dirname(target), '.pilot-'))
+  const stagingPath = join(stagingDirectory, 'knowledge.sqlite')
+  try {
+    const source = openDatabase()
+    try {
+      source.prepare('VACUUM INTO ?').run(stagingPath)
+    } finally {
+      source.close()
+    }
+
+    // Verify the same copy that will go to the pilot, even if the source changes later.
+    const report = checkDatabase(cases, stagingPath)
+    if (!report.evidenceReady) return report
+
+    const digest = createHash('sha256')
+    for await (const chunk of createReadStream(stagingPath)) digest.update(chunk)
+    linkSync(stagingPath, target)
+    return {
+      ...report,
+      snapshot: { path: target, sha256: digest.digest('hex'), manifestSha256 },
+    }
+  } finally {
+    rmSync(stagingDirectory, { recursive: true, force: true })
+  }
+}
+
+async function main(args: string[]) {
+  const { positionals, values } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { snapshot: { type: 'string' } },
+  })
+  if (positionals.length !== 1 || !positionals[0] || values.snapshot === '') {
+    throw new Error('用法：npm run knowledge:pilot-check -- <验收 JSON 路径> [--snapshot 新数据库路径]')
+  }
+  const workingDirectory = process.env.INIT_CWD || process.cwd()
+  const manifest = readFileSync(resolve(workingDirectory, positionals[0]), 'utf8')
+  const cases = parseCases(manifest)
+  const report = values.snapshot
+    ? await checkSnapshot(cases, resolve(workingDirectory, values.snapshot), createHash('sha256').update(manifest).digest('hex'))
+    : checkDatabase(cases)
+  console.log(JSON.stringify(report, null, 2))
+  if (!report.evidenceReady) process.exitCode = 1
+}
+
 try {
-  main(process.argv.slice(2))
+  await main(process.argv.slice(2))
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error))
   process.exitCode = 1

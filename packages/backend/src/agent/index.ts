@@ -1,19 +1,81 @@
-import type { ConversationMode } from '@leader/shared'
-import type { KnowledgePort, ViewerContext } from '../knowledge-adapter/port.js'
+import type { ConversationMode, RunAnswer, TracePhase, TurnRole } from '@leader/shared'
+import type { KnowledgeConditions, KnowledgePort, ViewerContext } from '../knowledge-adapter/port.js'
+import { executeAskPipeline } from './ask-pipeline.js'
+import { createModelGateway, type ModelGateway } from './model-gateway.js'
 
-/** Agent 编排层占位：区分 ask（员工提问）与 interview（领导深聊）双模式。 */
+export {
+  executeAskPipeline,
+  type AskPipelineInput,
+  type AskPipelineOutput,
+} from './ask-pipeline.js'
+export {
+  LOCAL_FALLBACK_MODEL_ID,
+  createModelGateway,
+  loadModelGatewayConfig,
+  type JsonCompletionParams,
+  type ModelGateway,
+  type ModelGatewayConfig,
+  type TextStreamParams,
+} from './model-gateway.js'
+export { analyzeTurn, type RealtimeQueryKind, type TurnIntent, type UnderstandResult } from './understand.js'
+
+/** Agent 编排层运行时：第一批完整支撑 ask（员工提问）主链路，interview 深聊将在第二批接入。 */
 export interface AgentRuntimeDeps {
   knowledge: KnowledgePort
+  gateway?: ModelGateway
 }
 
 export interface AgentRunRequest {
   mode: ConversationMode
   viewer: ViewerContext
   prompt: string
+  historyTurns?: Array<{ role: TurnRole; content: string }>
+  previousConditions?: KnowledgeConditions
+  previousClarifyRounds?: number
+  modelId?: string
+  signal?: AbortSignal
+  onTrace: (phase: TracePhase) => void | Promise<void>
+  onDelta: (chunk: string) => void | Promise<void>
 }
 
-export function createAgentRuntime(deps: AgentRuntimeDeps) {
+export interface AgentRunResult {
+  answer: RunAnswer
+  finalText: string
+  nextConditions: KnowledgeConditions
+  nextClarifyRounds: number
+}
+
+export interface AgentRuntime {
+  knowledge: KnowledgePort
+  gateway: ModelGateway
+  run(request: AgentRunRequest): Promise<AgentRunResult>
+}
+
+export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntime {
+  const gateway = deps.gateway ?? createModelGateway()
+
   return {
     knowledge: deps.knowledge,
+    gateway,
+    async run(request: AgentRunRequest): Promise<AgentRunResult> {
+      if (request.mode !== 'ask') {
+        throw new Error('领导深聊（interview）模式将在下一阶段接入，当前仅支持 ask 模式。')
+      }
+      return executeAskPipeline({
+        viewer: request.viewer,
+        prompt: request.prompt,
+        ...(request.historyTurns ? { historyTurns: request.historyTurns } : {}),
+        ...(request.previousConditions ? { previousConditions: request.previousConditions } : {}),
+        ...(request.previousClarifyRounds !== undefined
+          ? { previousClarifyRounds: request.previousClarifyRounds }
+          : {}),
+        ...(request.modelId ? { modelId: request.modelId } : {}),
+        knowledge: deps.knowledge,
+        gateway,
+        ...(request.signal ? { signal: request.signal } : {}),
+        onTrace: request.onTrace,
+        onDelta: request.onDelta,
+      })
+    },
   }
 }

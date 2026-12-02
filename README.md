@@ -13,7 +13,7 @@ Leaderagent/
 ├── package.json                      # 根 workspace 配置与统一 check / build / test 脚本
 ├── tsconfig.base.json                # 全仓严格 TypeScript 编译基线
 ├── .data/                            # 本地运行数据目录（Git 忽略，按职责双库物理隔离）
-│   ├── knowledge.sqlite              #   @leader/knowledge 专用（可随时删库重建）
+│   ├── knowledge.sqlite              #   @leader/knowledge，存放资料、引用和共享经验
 │   └── workbench.sqlite              #   @leader/backend 专用（账号、会话、SSE、复盘记录）
 ├── docs/
 │   ├── API_CONTRACT.md               # 前后端 HTTP / SSE 接口与 RBAC 契约
@@ -21,7 +21,7 @@ Leaderagent/
 │   └── 知识库架构设计参考.md            # 知识库分层、标签/图谱、9 步条件闸门演进参考
 └── packages/
     ├── shared/                       # @leader/shared：前后端共享 TypeScript 契约（认证/对话/深聊/复盘）
-    ├── knowledge/                    # @leader/knowledge：👤 知识库负责人独占（当前为空库内核 + FTS5 + CLI）
+    ├── knowledge/                    # @leader/knowledge：👤 知识库负责人独占（资料检索、引用和共享经验）
     ├── backend/                      # @leader/backend：👤 后端负责人独占（服务骨架 + knowledge-adapter 防腐层）
     └── frontend/                     # @leader/frontend：👤 前端负责人独占（API 客户端与各页面模块骨架）
 ```
@@ -66,6 +66,9 @@ npm run knowledge:import -- ./path/to/doc.md
 
 # 单独运行知识库单测（在内存库中执行，不污染 .data/）
 npm test -w @leader/knowledge
+
+# 查询本地样例资料和来源
+npm run knowledge:search -- "预约试听前要核实哪些信息？" --samples
 ```
 
 ---
@@ -74,6 +77,8 @@ npm test -w @leader/knowledge
 
 | 文档 | 适用对象 | 说明 |
 | --- | --- | --- |
+| [知识库运行手册](docs/RUNBOOK.md) | 知识库 | 本地验证、入库和备份 |
+| [实施进度](docs/PROGRESS.md) | 项目成员 | 知识库交付与联调事项 |
 | [API_CONTRACT.md](docs/API_CONTRACT.md) | 前端、后端 | 登录鉴权、三角色权限、SSE 事件流、深聊与复盘后台完整接口契约 |
 | [前端页面与功能实现清单.md](docs/前端页面与功能实现清单.md) | 前端、产品 | 三角色菜单权限矩阵、对话主工作台、领导深聊确认单、复盘中心与四态规范 |
 | [知识库架构设计参考.md](docs/知识库架构设计参考.md) | 知识库、后端 | 三层写入、候选晋升、14 类卡片、7 维标签、图谱扩展与 9 步条件闸门参考 |

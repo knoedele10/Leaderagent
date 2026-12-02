@@ -14,6 +14,8 @@
     "build": "tsc",
     "test": "node --import tsx --test test/*.test.ts",
     "knowledge:init": "tsx src/import-knowledge.ts --init",
-    "knowledge:import": "tsx src/import-knowledge.ts"
+    "knowledge:import": "tsx src/import-knowledge.ts",
+    "knowledge:search": "tsx src/search-knowledge.ts",
+    "knowledge:pilot-check": "tsx src/check-pilot.ts"
   }
 }

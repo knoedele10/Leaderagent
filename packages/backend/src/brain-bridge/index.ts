@@ -1,0 +1,100 @@
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createArtifactLoader } from './artifact-loader.js'
+import { createStdioClient } from './stdio-client.js'
+import { isBrainQuery, isRecord, isStringArray, isWhisper, validDecision } from './types.js'
+import type { BrainBridge, BrainPublish, BrainReceipt, BrainReply } from './types.js'
+
+export * from './types.js'
+
+export const MAX_MATERIAL_BYTES = 1024 * 1024
+const workspace = fileURLToPath(new URL('../../../../', import.meta.url))
+const defaultPythonDir = fileURLToPath(new URL('../../python/', import.meta.url))
+const invalid = { ok: false, reason: 'invalid_reply' } as const
+const disabled = { ok: false, reason: 'disabled' } as const
+
+function publish(value: unknown): BrainPublish | null {
+  if (!isRecord(value) || !isStringArray(value.card_ids) || !isStringArray(value.whisper_ids)
+    || typeof value.duplicate !== 'boolean') return null
+  return { card_ids: value.card_ids, whisper_ids: value.whisper_ids, duplicate: value.duplicate,
+    skipped: typeof value.skipped === 'number' ? value.skipped : 0 }
+}
+
+export function createBrainBridge(options: {
+  enabled?: boolean; brainDir?: string; pythonDir?: string; pythonBin?: string
+  maxConcurrent?: number; outputLimit?: number; queryTimeoutMs?: number; writeTimeoutMs?: number
+} = {}): BrainBridge {
+  const enabled = options.enabled ?? process.env.WORKBENCH_BRAIN_MODE !== 'disabled'
+  const brainDir = resolve(options.brainDir ?? process.env.WORKBENCH_BRAIN_DIR ?? join(workspace, '.data', 'brain'))
+  const load = createArtifactLoader(brainDir)
+  const send = createStdioClient({
+    pythonBin: options.pythonBin ?? process.env.WORKBENCH_PYTHON_BIN ?? 'python',
+    pythonDir: options.pythonDir ?? defaultPythonDir, maxConcurrent: options.maxConcurrent ?? 3,
+    outputLimit: options.outputLimit ?? 2 * 1024 * 1024, queryTimeoutMs: options.queryTimeoutMs ?? 10_000,
+    writeTimeoutMs: options.writeTimeoutMs ?? 45_000,
+  })
+  const call = (body: Record<string, unknown>, signal?: AbortSignal): Promise<BrainReply<unknown>> =>
+    enabled ? send({ ...body, brain_dir: brainDir }, signal) : Promise.resolve(disabled)
+  return {
+    enabled,
+    async query({ query, viewerRole, conditions, signal }) {
+      const res = await call({ action: 'query', query, viewer_role: viewerRole, conditions }, signal)
+      if (!res.ok) return res
+      if (!isBrainQuery(res.value)) return invalid
+      const v = res.value
+      return { ok: true, value: { ...v,
+        matched_cards: v.matched_cards.filter(card => card.tags.visibility === 'public'),
+        matched_skills: v.matched_skills.filter(card => card.tags.visibility === 'public'),
+        private_cards: viewerRole === 'leader' ? v.private_cards : [],
+        provisional_references: v.provisional_references.filter(ref => ref.visibility === 'public' || viewerRole === 'leader'),
+      } }
+    },
+    artifacts: (role, skillIds) => enabled ? load(role, skillIds) : Promise.resolve(disabled),
+    async receipt({ requestId, whisperId }) {
+      const res = await call({ action: 'receipt', request_id: requestId, whisper_id: whisperId })
+      if (!res.ok) return res
+      const data = res.value
+      if (!isRecord(data) || data.ok !== true) return invalid
+      const d = data.decision
+      let decision: BrainReceipt['decision'] = null
+      if (d !== null) {
+        if (!isRecord(d) || !validDecision(d.decision) || typeof d.card_id !== 'string'
+          || typeof d.leader_id !== 'string' || typeof d.note !== 'string') return invalid
+        decision = { card_id: d.card_id, decision: d.decision, leader_id: d.leader_id, note: d.note }
+      }
+      const ingest = publish(data.ingest)
+      if (data.ingest !== null && !ingest) return invalid
+      return { ok: true, value: { ingest, decision } }
+    },
+    async ingest({ kind, text, sourceId, leaderId, requestId }) {
+      if (!enabled) return disabled
+      if (!text.trim() || Buffer.byteLength(text, 'utf8') > MAX_MATERIAL_BYTES) return { ok: false, reason: 'rejected' }
+      const res = await call({ action: 'ingest', text, kind, source_id: sourceId,
+        leader_id: leaderId, request_id: requestId })
+      if (!res.ok) return res
+      const result = publish(res.value)
+      return result ? { ok: true, value: result } : invalid
+    },
+    async listWhispers() {
+      const res = await call({ action: 'list_whispers' })
+      if (!res.ok) return res
+      const body = res.value
+      if (!isRecord(body) || body.ok !== true || !Array.isArray(body.whispers) || !body.whispers.every(isWhisper)) {
+        return invalid
+      }
+      return { ok: true, value: body.whispers }
+    },
+    async resolveWhisper({ whisperId, decision, leaderId, note }) {
+      const res = await call({ action: 'resolve_whisper', whisper_id: whisperId, decision, leader_id: leaderId, note })
+      if (!res.ok) return res
+      const body = res.value
+      return isRecord(body) && body.ok === true && isRecord(body.decision) && typeof body.decision.card_id === 'string'
+        ? { ok: true, value: { cardId: body.decision.card_id } } : invalid
+    },
+    async compile() {
+      const res = await call({ action: 'compile' })
+      if (!res.ok) return res
+      return isRecord(res.value) && res.value.ok === true ? { ok: true, value: true } : invalid
+    },
+  }
+}

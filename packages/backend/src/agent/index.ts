@@ -1,4 +1,5 @@
 import type { ConversationMode, RunAnswer, TracePhase, TurnRole } from '@leader/shared'
+import type { BrainBridge } from '../brain-bridge/index.js'
 import type { KnowledgeConditions, KnowledgePort, ViewerContext } from '../knowledge-adapter/port.js'
 import { executeAskPipeline } from './ask-pipeline.js'
 import { createModelGateway, type ModelGateway } from './model-gateway.js'
@@ -23,6 +24,7 @@ export { analyzeTurn, type RealtimeQueryKind, type TurnIntent, type UnderstandRe
 export interface AgentRuntimeDeps {
   knowledge: KnowledgePort
   gateway?: ModelGateway
+  brain?: BrainBridge
 }
 
 export interface AgentRunRequest {
@@ -71,6 +73,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntime {
           : {}),
         ...(request.modelId ? { modelId: request.modelId } : {}),
         knowledge: deps.knowledge,
+        brain: deps.brain,
         gateway,
         ...(request.signal ? { signal: request.signal } : {}),
         onTrace: request.onTrace,

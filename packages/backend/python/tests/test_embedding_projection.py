@@ -1,0 +1,51 @@
+"""Regressions for embedding sidecar reuse and selective invalidation."""
+
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock
+
+from analysis_agent.brain_writer import write_brain_artifacts
+from analysis_agent.embedding_projection import reconcile_embeddings
+from analysis_agent.graph_builder import build_knowledge_graph
+from analysis_agent.models import BrainCard, CardTags
+from analysis_agent.semantic_index import load_embeddings, save_embeddings
+
+
+def card(cid, visibility="public"):
+    return BrainCard(cid, "judgment", cid, "交接先核对责任人", "交接", "核对责任人", tags=CardTags(visibility=visibility))
+
+
+class EmbeddingProjectionTests(unittest.TestCase):
+    def test_legacy_cache_keeps_only_current_public_unchanged_entries(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keep, edit, hidden, gone = [card(cid) for cid in ("keep", "edit", "hidden", "gone")]
+            legacy = [keep, edit, hidden, gone]
+            write_brain_artifacts(build_knowledge_graph(legacy, [], "legacy", embedding_mode="ollama:bge-m3"), root)
+            save_embeddings(root, {c.id: [1.0, 0.0] for c in legacy}, "ollama:bge-m3", "bge-m3")
+            wrong_edit = replace(edit, statement="交接改为先看记录")
+            current = [keep, wrong_edit, card("hidden", "private"), replace(gone, status="superseded")]
+            _, path, counts = reconcile_embeddings(root, current, "rule", None)
+            self.assertTrue(path.is_file())
+            self.assertEqual(counts, {"reused": 1, "generated": 0, "missing": 1})
+            self.assertEqual(load_embeddings(root, current), ({"keep": [1.0, 0.0]}, "bge-m3"))
+            self.assertEqual(load_embeddings(root, [replace(keep, statement="不同内容")])[0], {})
+
+    def test_auto_adds_only_missing_vectors_and_does_not_mix_models(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keep, add = card("keep"), card("add")
+            client = Mock(model_id="bge-m3")
+            client.embed_texts.return_value = [[1.0, 0.0]]
+            reconcile_embeddings(root, [keep], "auto", client)
+            client.embed_texts.reset_mock()
+            client.embed_texts.return_value = [[0.0, 1.0]]
+            _, _, counts = reconcile_embeddings(root, [keep, add], "auto", client)
+            self.assertEqual(counts, {"reused": 1, "generated": 1, "missing": 0})
+            self.assertEqual(len(client.embed_texts.call_args.args[0]), 1)
+            client.model_id = "other-model"
+            client.embed_texts.return_value = []
+            reconcile_embeddings(root, [keep, add], "auto", client)
+            self.assertEqual(load_embeddings(root), ({"keep": [1.0, 0.0], "add": [0.0, 1.0]}, "bge-m3"))

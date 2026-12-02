@@ -1,243 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseEnv } from 'node:util'
 import type { ModelCatalogResponse, ModelDescriptor } from '@leader/shared'
-
-const workspaceRoot = fileURLToPath(new URL('../../../../', import.meta.url))
-
-export const LOCAL_FALLBACK_MODEL_ID = 'local-leader-twin'
-
-const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0'])
-const LOCAL_MODELS_CACHE_MS = 10_000
-
-export interface ModelGatewayConfig {
-  baseUrl?: string
-  apiKey?: string
-  modelId: string
-  modelLabel: string
-  supportsImage: boolean
-}
-
-export interface JsonCompletionParams {
-  modelId?: string
-  systemPrompt: string
-  userPrompt: string
-  signal?: AbortSignal
-}
-
-export interface TextStreamParams {
-  modelId?: string
-  systemPrompt: string
-  userPrompt: string
-  signal?: AbortSignal
-  onDelta: (chunk: string) => void | Promise<void>
-}
-
-export interface ModelGateway {
-  isRemoteConfigured(): boolean
-  getCatalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>
-  completeJson<T>(params: JsonCompletionParams): Promise<T | null>
-  streamText(params: TextStreamParams): Promise<string | null>
-}
-
-function isLocalEndpointUrl(rawUrl: string | undefined): boolean {
-  if (!rawUrl) return false
-  try {
-    const parsed = new URL(rawUrl)
-    return LOCAL_HOSTS.has(parsed.hostname.toLowerCase())
-  } catch {
-    return false
-  }
-}
-
-function readOptionalEnvFile(filePath: string): Record<string, string | undefined> {
-  if (!existsSync(filePath)) return {}
-  try {
-    const content = readFileSync(filePath, 'utf8')
-    return parseEnv(content) as Record<string, string | undefined>
-  } catch {
-    return {}
-  }
-}
-
-export function loadModelGatewayConfig(overrides?: Partial<ModelGatewayConfig>): ModelGatewayConfig {
-  // 单测环境默认跳过宿主机 .env/.data/model.env 自动注入，避免本机调试配置污染隔离单测；显式 overrides 或非测试运行不受影响
-  const isNodeTestContext = Boolean(process.env.NODE_TEST_CONTEXT)
-  const fileEnv =
-    isNodeTestContext && !overrides
-      ? {}
-      : {
-          ...readOptionalEnvFile(resolve(workspaceRoot, '.env')),
-          ...readOptionalEnvFile(resolve(workspaceRoot, '.data/model.env')),
-        }
-
-  const pick = (key: string): string | undefined => {
-    if (isNodeTestContext && !overrides) {
-      return process.env[key]?.trim() || undefined
-    }
-    const fromProcess = process.env[key]?.trim()
-    if (fromProcess) return fromProcess
-    const fromFile = fileEnv[key]?.trim()
-    return fromFile || undefined
-  }
-
-  const provider = (pick('WORKBENCH_MODEL_PROVIDER') ?? '').toLowerCase()
-  const defaultProviderUrl =
-    provider === 'ollama'
-      ? 'http://127.0.0.1:11434/v1'
-      : provider === 'lmstudio'
-        ? 'http://127.0.0.1:1234/v1'
-        : provider === 'deepseek'
-          ? 'https://api.deepseek.com/v1'
-          : provider === 'qwen'
-            ? 'https://dashscope.aliyuncs.com/compatible-mode/v1'
-            : undefined
-
-  const baseUrl = overrides?.baseUrl ?? pick('WORKBENCH_MODEL_URL') ?? defaultProviderUrl
-  const apiKey =
-    overrides?.apiKey ??
-    pick('WORKBENCH_MODEL_API_KEY') ??
-    pick('DEEPSEEK_API_KEY') ??
-    pick('OPENAI_API_KEY')
-
-  const modelId =
-    overrides?.modelId ??
-    pick('WORKBENCH_MODEL_ID') ??
-    (provider === 'ollama'
-      ? 'qwen2.5:7b'
-      : provider === 'deepseek'
-        ? 'deepseek-chat'
-        : LOCAL_FALLBACK_MODEL_ID)
-
-  const keylessLocal = Boolean(baseUrl && (isLocalEndpointUrl(baseUrl) || provider === 'ollama' || provider === 'lmstudio'))
-  const remoteConfigured = Boolean(baseUrl && (apiKey || keylessLocal))
-
-  const modelLabel =
-    overrides?.modelLabel ??
-    pick('WORKBENCH_MODEL_LABEL') ??
-    (remoteConfigured
-      ? keylessLocal
-        ? `本地大模型 (${modelId})`
-        : `外部大模型 (${modelId})`
-      : '内置规则分身引擎（免密钥联调）')
-
-  const supportsImage =
-    overrides?.supportsImage ??
-    (pick('WORKBENCH_MODEL_SUPPORTS_IMAGE') === 'true' || /vl|vision|llava|minicpm-v/i.test(modelId))
-
-  return {
-    ...(baseUrl ? { baseUrl: baseUrl.replace(/\/+$/, '') } : {}),
-    ...(apiKey ? { apiKey } : {}),
-    modelId,
-    modelLabel,
-    supportsImage,
-  }
-}
-
-export function stripThinkingBlocks(raw: string): string {
-  // 去掉完整的 <think>...</think> 块，以及在流末尾截断时开头未闭合的 <think>... 段
-  let cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '')
-  cleaned = cleaned.replace(/^[\s]*<think>[\s\S]*?(?=\{)/i, '')
-  return cleaned.trim()
-}
-
-export function extractJsonObject<T>(rawContent: string): T | null {
-  const trimmed = stripThinkingBlocks(rawContent)
-  if (!trimmed) return null
-
-  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  const candidate = fencedMatch?.[1]?.trim() || trimmed
-
-  try {
-    return JSON.parse(candidate) as T
-  } catch {
-    const start = candidate.indexOf('{')
-    const end = candidate.lastIndexOf('}')
-    if (start !== -1 && end > start) {
-      try {
-        return JSON.parse(candidate.slice(start, end + 1)) as T
-      } catch {
-        return null
-      }
-    }
-    return null
-  }
-}
-
-/**
- * 流式 <think>...</think> 过滤状态机，确保 qwen3 / r1 等推理模型的内部思考过程不泄露进最终正文增量。
- */
-export function createThinkTagStreamFilter(): {
-  push: (chunk: string) => string
-  flush: () => string
-} {
-  let pending = ''
-  let insideThink = false
-  const OPEN_TAG = '<think>'
-  const CLOSE_TAG = '</think>'
-
-  const longestSuffixPrefix = (text: string, tag: string): number => {
-    const lower = text.toLowerCase()
-    const maxLen = Math.min(lower.length, tag.length - 1)
-    for (let len = maxLen; len >= 1; len -= 1) {
-      if (lower.endsWith(tag.slice(0, len))) {
-        return len
-      }
-    }
-    return 0
-  }
-
-  return {
-    push(chunk: string): string {
-      if (!chunk) return ''
-      pending += chunk
-      let out = ''
-
-      while (pending.length > 0) {
-        const lower = pending.toLowerCase()
-        if (insideThink) {
-          const closeIdx = lower.indexOf(CLOSE_TAG)
-          if (closeIdx !== -1) {
-            pending = pending.slice(closeIdx + CLOSE_TAG.length).replace(/^\s+/, '')
-            insideThink = false
-            continue
-          }
-          const keepSuffix = longestSuffixPrefix(pending, CLOSE_TAG)
-          pending = keepSuffix > 0 ? pending.slice(-keepSuffix) : ''
-          break
-        } else {
-          const openIdx = lower.indexOf(OPEN_TAG)
-          if (openIdx !== -1) {
-            out += pending.slice(0, openIdx)
-            pending = pending.slice(openIdx + OPEN_TAG.length)
-            insideThink = true
-            continue
-          }
-          const keepSuffix = longestSuffixPrefix(pending, OPEN_TAG)
-          const safeLen = pending.length - keepSuffix
-          if (safeLen > 0) {
-            out += pending.slice(0, safeLen)
-            pending = pending.slice(safeLen)
-          }
-          break
-        }
-      }
-
-      return out
-    },
-
-    flush(): string {
-      if (insideThink) {
-        pending = ''
-        return ''
-      }
-      const rest = pending
-      pending = ''
-      return rest
-    },
-  }
-}
+import { createThinkTagStreamFilter, extractJsonObject } from './model-codec.js'
+import { sendModel } from './model-transport.js'
+import { isLocalEndpointUrl, loadModelGatewayConfig, LOCAL_FALLBACK_MODEL_ID, LOCAL_MODELS_CACHE_MS } from './model-config.js'
+import type { ModelGateway, ModelGatewayConfig, JsonCompletionParams, TextStreamParams } from './model-config.js'
+export { createThinkTagStreamFilter, extractJsonObject, stripThinkingBlocks } from './model-codec.js'
+export { loadModelGatewayConfig, LOCAL_FALLBACK_MODEL_ID } from './model-config.js'
+export type { ModelGateway, ModelGatewayConfig, JsonCompletionParams, TextStreamParams } from './model-config.js'
 
 function normalizeChatCompletionsEndpoint(baseUrl: string): string {
   const cleaned = baseUrl.replace(/\/+$/, '')
@@ -292,11 +60,10 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
     }
 
     try {
-      const res = await fetch(normalizeModelsEndpoint(config.baseUrl), {
-        method: 'GET',
-        headers: config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {},
+      const res = await sendModel(normalizeModelsEndpoint(config.baseUrl), {
+        method: 'GET', headers: config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {},
         signal: AbortSignal.timeout(1500),
-      })
+      }, true)
       if (!res.ok) return cachedLocalModels?.models ?? []
 
       const payload = (await res.json()) as { data?: Array<{ id?: string }> }
@@ -324,6 +91,9 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
   }
 
   return {
+    canUseLocalModel() {
+      return localEndpoint && /^https?:\/\//i.test(config.baseUrl ?? '')
+    },
     isRemoteConfigured(): boolean {
       return remoteConfigured
     },
@@ -394,12 +164,9 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
         if (useResponseFormat) {
           bodyObj.response_format = { type: 'json_object' }
         }
-        return fetch(normalizeChatCompletionsEndpoint(config.baseUrl!), {
-          method: 'POST',
-          headers: buildHeaders(),
-          body: JSON.stringify(bodyObj),
-          ...(params.signal ? { signal: params.signal } : {}),
-        })
+        return sendModel(normalizeChatCompletionsEndpoint(config.baseUrl!), {
+          method: 'POST', headers: buildHeaders(), body: JSON.stringify(bodyObj), signal: params.signal,
+        }, localEndpoint)
       }
 
       let response = await sendRequest(true)
@@ -428,7 +195,7 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
         ? `${params.systemPrompt}\n/no_think`
         : params.systemPrompt
 
-      const response = await fetch(normalizeChatCompletionsEndpoint(config.baseUrl), {
+      const response = await sendModel(normalizeChatCompletionsEndpoint(config.baseUrl), {
         method: 'POST',
         headers: buildHeaders(),
         body: JSON.stringify({
@@ -440,8 +207,8 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
             { role: 'user', content: params.userPrompt },
           ],
         }),
-        ...(params.signal ? { signal: params.signal } : {}),
-      })
+        signal: params.signal,
+      }, localEndpoint)
 
       if (!response.ok || !response.body) {
         throw new Error(`Model stream request failed with HTTP ${response.status}`)

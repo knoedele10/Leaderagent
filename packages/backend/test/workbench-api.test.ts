@@ -354,7 +354,7 @@ test('Workbench RUN_ACTIVE conflict and AGENT_TIMEOUT handling', async () => {
   }
 })
 
-test('Process visibility isolation: only admin receives trace/modelId/leaderTrace; employee and leader receive pure view', async () => {
+test('Process visibility isolation: admin sees only non-sensitive diagnostics; employee and leader receive pure view', async () => {
   const srv = await startWorkbenchServer({ dbPath: ':memory:', port: 0 })
   try {
     const adminCookie = await loginAs(srv.baseUrl, 'admin', 'Admin@123456')
@@ -400,14 +400,14 @@ test('Process visibility isolation: only admin receives trace/modelId/leaderTrac
       assert.equal(result.runRes.answer?.leaderTrace, undefined)
     }
 
-    // 2. Admin sees full internal process: trace events, 4 trace steps, modelId, and leaderTrace
+    // 2. Admin sees trace events and modelId, not leader-private reasoning.
     const adminRes = await runRoleConversation(adminCookie, 'conv-admin-proc', '重点客户交付和内部探索需求资源冲突怎么排期？')
     assert.equal(adminRes.finalPayload?.trace.length, 4)
     assert.equal(adminRes.finalPayload?.modelId, 'local-leader-twin')
-    assert.ok(adminRes.finalPayload?.answer?.leaderTrace)
+    assert.equal(adminRes.finalPayload?.answer?.leaderTrace, undefined)
     assert.equal(adminRes.runRes.trace.length, 4)
     assert.equal(adminRes.runRes.modelId, 'local-leader-twin')
-    assert.ok(adminRes.runRes.answer?.leaderTrace)
+    assert.equal(adminRes.runRes.answer?.leaderTrace, undefined)
   } finally {
     await srv.close()
   }

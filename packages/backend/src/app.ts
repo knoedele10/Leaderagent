@@ -1,39 +1,26 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type {
-  ApiError,
-  ApiErrorEnvelope,
-  ConversationDetail,
-  ConversationMode,
-  CreateConversationRequest,
-  ErrorCode,
-  LoginRequest,
-  RegisterRequest,
-  RunSnapshot,
-  RunSseEvent,
-  SendMessageRequest,
-  SubmitFeedbackRequest,
-  UserRole,
-} from '@leader/shared'
+import type { LoginRequest, RegisterRequest } from '@leader/shared'
 import { createAgentRuntime, type AgentRuntime, type ModelGateway } from './agent/index.js'
-import {
-  AuthService,
-  buildClearSessionCookie,
-  buildSessionCookie,
-  hasRole,
-} from './auth/index.js'
+import { AuthService, buildClearSessionCookie, buildSessionCookie } from './auth/index.js'
+import { createBrainBridge, type BrainBridge } from './brain-bridge/index.js'
 import { createMockKnowledgePort } from './knowledge-adapter/mock.js'
 import type { KnowledgePort } from './knowledge-adapter/port.js'
 import { RunService } from './run-service.js'
 import { resolveWorkbenchDbPath, WorkbenchStore } from './store/index.js'
-
-const MAX_BODY_BYTES = 1024 * 1024
-const SSE_HEARTBEAT_MS = 15_000
+import { OpsStore } from './store/ops-store.js'
+import { createAdminRoutes } from './routes/admin-routes.js'
+import { createReviewRoutes } from './routes/review-routes.js'
+import { OpsError } from './routes/ops-http.js'
+import { applyCorsHeaders, HttpRouteError, readJsonBody, sendApiError, sendJson } from './routes/http-base.js'
+import { conversationRoutes } from './routes/conversation-routes.js'
+import { runRoutes } from './routes/run-routes.js'
 
 export interface WorkbenchAppOptions {
   dbPath?: string
   knowledge?: KnowledgePort
   knowledgeMode?: 'mock' | 'service'
   gateway?: ModelGateway
+  brain?: BrainBridge
   agent?: AgentRuntime
   seedDefaultUsers?: boolean
   runTimeoutMs?: number
@@ -58,154 +45,6 @@ export interface RunningWorkbenchServer {
   close: () => Promise<void>
 }
 
-class HttpRouteError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: ErrorCode,
-    message: string,
-  ) {
-    super(message)
-  }
-}
-
-function sendJson(
-  res: ServerResponse,
-  status: number,
-  body: unknown,
-  extraHeaders?: Record<string, string | string[]>,
-): void {
-  const payload = JSON.stringify(body)
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    ...extraHeaders,
-  })
-  res.end(payload)
-}
-
-function sendApiError(
-  res: ServerResponse,
-  status: number,
-  code: ErrorCode,
-  message: string,
-  extraHeaders?: Record<string, string | string[]>,
-): void {
-  const envelope: ApiErrorEnvelope = {
-    error: { code, message } satisfies ApiError,
-  }
-  sendJson(res, status, envelope, extraHeaders)
-}
-
-function applyCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
-  const origin = req.headers.origin
-  if (!origin) return
-  res.setHeader('Access-Control-Allow-Origin', origin)
-  res.setHeader('Access-Control-Allow-Credentials', 'true')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
-  res.setHeader('Vary', 'Origin')
-}
-
-async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let totalBytes = 0
-    let finished = false
-
-    req.on('data', (chunk: Buffer) => {
-      if (finished) return
-      totalBytes += chunk.length
-      if (totalBytes > MAX_BODY_BYTES) {
-        finished = true
-        reject(new HttpRouteError(400, 'INVALID_INPUT', '请求体体积超过限制。'))
-        req.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-
-    req.on('end', () => {
-      if (finished) return
-      finished = true
-      const raw = Buffer.concat(chunks).toString('utf8').trim()
-      if (!raw) {
-        reject(new HttpRouteError(400, 'INVALID_INPUT', '请求体不能为空。'))
-        return
-      }
-      try {
-        resolve(JSON.parse(raw) as T)
-      } catch {
-        reject(new HttpRouteError(400, 'INVALID_INPUT', '请求体不是合法的 JSON 格式。'))
-      }
-    })
-
-    req.on('error', (error) => {
-      if (finished) return
-      finished = true
-      reject(error)
-    })
-  })
-}
-
-function decodeSegment(raw: string): string {
-  try {
-    const decoded = decodeURIComponent(raw)
-    if (!decoded) {
-      throw new HttpRouteError(400, 'INVALID_INPUT', '路径参数不能为空。')
-    }
-    return decoded
-  } catch (error) {
-    if (error instanceof HttpRouteError) throw error
-    throw new HttpRouteError(400, 'INVALID_INPUT', '路径参数编码非法。')
-  }
-}
-
-function writeSseEvent(res: ServerResponse, event: RunSseEvent): void {
-  if (res.writableEnded || res.destroyed) return
-  res.write(`event: ${event.type}\ndata: ${JSON.stringify(event.payload)}\n\n`)
-}
-
-function projectRunSnapshotForViewer(snapshot: RunSnapshot, role: UserRole): RunSnapshot {
-  if (role === 'admin') {
-    return snapshot
-  }
-  const projectedAnswer = snapshot.answer
-    ? (() => {
-        const { leaderTrace: _ignoredTrace, ...restAnswer } = snapshot.answer
-        return restAnswer
-      })()
-    : undefined
-  const projected: RunSnapshot = {
-    id: snapshot.id,
-    conversationId: snapshot.conversationId,
-    turnId: snapshot.turnId,
-    status: snapshot.status,
-    sequence: snapshot.sequence,
-    text: snapshot.text,
-    trace: [],
-    ...(projectedAnswer ? { answer: projectedAnswer } : {}),
-    ...(snapshot.error ? { error: snapshot.error } : {}),
-  }
-  return projected
-}
-
-function projectConversationForViewer(detail: ConversationDetail, role: UserRole): ConversationDetail {
-  if (role === 'admin') {
-    return detail
-  }
-  return {
-    ...detail,
-    turns: detail.turns.map((turn) =>
-      turn.run
-        ? {
-            ...turn,
-            run: projectRunSnapshotForViewer(turn.run, role),
-          }
-        : turn,
-    ),
-  }
-}
-
 export function createWorkbenchApp(options: WorkbenchAppOptions = {}): WorkbenchApp {
   const dbPath = options.dbPath ?? resolveWorkbenchDbPath()
   const store = new WorkbenchStore(dbPath)
@@ -218,7 +57,11 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
 
   const knowledge = options.knowledge ?? createMockKnowledgePort()
   const knowledgeMode = options.knowledgeMode ?? (options.knowledge ? 'service' : 'mock')
-  const agent = options.agent ?? createAgentRuntime({ knowledge, ...(options.gateway ? { gateway: options.gateway } : {}) })
+  const brain = options.brain ?? createBrainBridge(dbPath === ':memory:' ? { enabled: false } : {})
+  const ops = new OpsStore(store.db)
+  const adminRoutes = createAdminRoutes({ store, ops, brain })
+  const reviewRoutes = createReviewRoutes(ops, brain)
+  const agent = options.agent ?? createAgentRuntime({ knowledge, brain, gateway: options.gateway })
   const runService = new RunService(store, agent, {
     ...(options.runTimeoutMs !== undefined ? { runTimeoutMs: options.runTimeoutMs } : {}),
   })
@@ -259,7 +102,8 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
         ok: true,
         service: '@leader/backend',
         knowledgeMode,
-        workbenchDb: dbPath,
+        workbenchDb: dbPath === ':memory:' ? ':memory:' : 'configured',
+        brainMode: brain.enabled ? 'enabled' : 'disabled',
         agentReady: true,
         modelMode: agent.gateway.isRemoteConfigured() ? 'remote' : 'local-fallback',
       })
@@ -323,316 +167,26 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
       return
     }
 
-    // 4. Conversations
-    if (method === 'GET' && pathname === '/api/conversations') {
-      const user = requireAuthenticatedUser(req, res)
-      if (!user) return
-      const conversations = store.listConversations(user.id)
-      sendJson(res, 200, { conversations })
-      return
+    if (pathname.startsWith('/api/admin/') || pathname.startsWith('/api/review/')) {
+      const actor = requireAuthenticatedUser(req, res)
+      if (!actor) return
+      const admin = pathname.startsWith('/api/admin/')
+      if (actor.role !== (admin ? 'admin' : 'leader')) {
+        return sendApiError(res, 403, 'FORBIDDEN', '当前角色无权操作。')
+      }
+      const origin = req.headers.origin
+      if (method !== 'GET' && origin && origin !== `http://${req.headers.host}`
+        && origin !== `https://${req.headers.host}` && !/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin)
+        && origin !== process.env.WORKBENCH_FRONTEND_ORIGIN) {
+        return sendApiError(res, 403, 'FORBIDDEN', '请求来源不受信任。')
+      }
+      return (admin ? adminRoutes : reviewRoutes)(req, res, parsedUrl, actor)
     }
 
-    if (method === 'POST' && pathname === '/api/conversations') {
-      const user = requireAuthenticatedUser(req, res)
-      if (!user) return
-
-      const body = await readJsonBody<CreateConversationRequest>(req)
-      const id = typeof body.id === 'string' ? body.id.trim() : ''
-      if (!id || id.length > 128) {
-        sendApiError(res, 400, 'INVALID_INPUT', '会话 ID 不能为空且不得超过 128 个字符。')
-        return
-      }
-
-      const mode: ConversationMode = body.mode ?? 'ask'
-      if (mode !== 'ask' && mode !== 'interview') {
-        sendApiError(res, 400, 'INVALID_INPUT', '不支持的会话模式。')
-        return
-      }
-      if (mode === 'interview') {
-        if (!hasRole(user, ['leader'])) {
-          sendApiError(res, 403, 'FORBIDDEN', '仅领导角色可发起深聊采集会话。')
-          return
-        }
-        sendApiError(res, 400, 'INVALID_INPUT', '领导深聊（interview）接口将在第二批开放，当前请使用 ask 问答模式。')
-        return
-      }
-
-      const created = store.createOrGetConversation({
-        id,
-        userId: user.id,
-        mode,
-        ...(typeof body.topic === 'string' && body.topic.trim() ? { title: body.topic.trim() } : {}),
-      })
-      if (created.kind === 'conflict') {
-        if (created.code === 'FORBIDDEN_OWNER') {
-          sendApiError(res, 403, 'FORBIDDEN', '该会话 ID 已被其他账号使用。')
-          return
-        }
-        sendApiError(res, 409, 'REQUEST_CONFLICT', '同名会话模式与请求不一致。')
-        return
-      }
-
-      const detail: ConversationDetail = projectConversationForViewer(created.detail, user.role)
-      sendJson(res, created.kind === 'created' ? 201 : 200, detail)
-      return
-    }
-
-    const convMatch = pathname.match(/^\/api\/conversations\/([^/]+)$/)
-    if (method === 'GET' && convMatch?.[1]) {
-      const user = requireAuthenticatedUser(req, res)
-      if (!user) return
-      const conversationId = decodeSegment(convMatch[1])
-      const detail = store.getConversationForUser(conversationId, user.id)
-      if (!detail) {
-        sendApiError(res, 404, 'NOT_FOUND', '会话不存在或无权访问。')
-        return
-      }
-      sendJson(res, 200, projectConversationForViewer(detail, user.role))
-      return
-    }
-
-    const convMessageMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/)
-    if (method === 'POST' && convMessageMatch?.[1]) {
-      const user = requireAuthenticatedUser(req, res)
-      if (!user) return
-      const conversationId = decodeSegment(convMessageMatch[1])
-
-      const body = await readJsonBody<SendMessageRequest>(req)
-      const requestId = typeof body.requestId === 'string' ? body.requestId.trim() : ''
-      const content = typeof body.content === 'string' ? body.content.trim() : ''
-      const modelId = typeof body.modelId === 'string' && body.modelId.trim() ? body.modelId.trim() : undefined
-
-      if (!requestId || requestId.length > 128) {
-        sendApiError(res, 400, 'INVALID_INPUT', 'requestId 不能为空且不得超过 128 个字符。')
-        return
-      }
-      if (!content || content.length > 4000) {
-        sendApiError(res, 400, 'INVALID_INPUT', '提问内容不能为空且不得超过 4000 个字符。')
-        return
-      }
-      if (modelId && modelId.length > 128) {
-        sendApiError(res, 400, 'INVALID_INPUT', 'modelId 长度非法。')
-        return
-      }
-
-      const conv = store.getConversationForUser(conversationId, user.id)
-      if (!conv) {
-        sendApiError(res, 404, 'NOT_FOUND', '会话不存在或无权访问。')
-        return
-      }
-      if (conv.mode !== 'ask') {
-        sendApiError(res, 400, 'INVALID_INPUT', '当前批次回合仅支持 ask 对话模式。')
-        return
-      }
-
-      const begun = store.beginMessageRun({
-        conversationId,
-        userId: user.id,
-        requestId,
-        content,
-        ...(modelId ? { modelId } : {}),
-      })
-
-      if (begun.kind === 'not_found') {
-        sendApiError(res, 404, 'NOT_FOUND', '会话不存在或无权访问。')
-        return
-      }
-      if (begun.kind === 'request_conflict') {
-        sendApiError(res, 409, 'REQUEST_CONFLICT', '相同 requestId 对应的消息内容不一致。')
-        return
-      }
-      if (begun.kind === 'run_active') {
-        sendApiError(res, 409, 'RUN_ACTIVE', '当前会话仍有分身回答正在生成，请稍候。')
-        return
-      }
-
-      if (begun.kind === 'created') {
-        runService.startRun({
-          runId: begun.runId,
-          conversationId,
-          viewer: { userId: user.id, role: user.role },
-          prompt: content,
-          ...(modelId ? { modelId } : {}),
-        })
-      }
-
-      sendJson(res, 202, { turnId: begun.turnId, runId: begun.runId })
-      return
-    }
-
-    // 5. Runs & SSE
-    const runMatch = pathname.match(/^\/api\/runs\/([^/]+)$/)
-    if (method === 'GET' && runMatch?.[1]) {
-      const user = requireAuthenticatedUser(req, res)
-      if (!user) return
-      const runId = decodeSegment(runMatch[1])
-      const snapshot = store.getRunForUser(runId, user.id)
-      if (!snapshot) {
-        sendApiError(res, 404, 'NOT_FOUND', '运行记录不存在或无权访问。')
-        return
-      }
-      sendJson(res, 200, projectRunSnapshotForViewer(snapshot, user.role))
-      return
-    }
-
-    const runRetryMatch = pathname.match(/^\/api\/runs\/([^/]+)\/retry$/)
-    if (method === 'POST' && runRetryMatch?.[1]) {
-      const user = requireAuthenticatedUser(req, res)
-      if (!user) return
-      const runId = decodeSegment(runRetryMatch[1])
-
-      const retried = store.beginRetryRun({ runId, userId: user.id })
-      if (retried.kind === 'not_found') {
-        sendApiError(res, 404, 'NOT_FOUND', '运行记录不存在或无权访问。')
-        return
-      }
-      if (retried.kind === 'run_active') {
-        sendApiError(res, 409, 'RUN_ACTIVE', '当前会话已有运行中的任务，请稍候。')
-        return
-      }
-      if (retried.kind === 'invalid_state') {
-        sendApiError(res, 400, 'INVALID_INPUT', '仅失败或中断的运行支持重试。')
-        return
-      }
-
-      runService.startRun({
-        runId: retried.runId,
-        conversationId: retried.conversationId,
-        viewer: { userId: user.id, role: user.role },
-        prompt: retried.prompt,
-        ...(retried.modelId ? { modelId: retried.modelId } : {}),
-      })
-
-      sendJson(res, 202, { turnId: retried.turnId, runId: retried.runId })
-      return
-    }
-
-    const runEventsMatch = pathname.match(/^\/api\/runs\/([^/]+)\/events$/)
-    if (method === 'GET' && runEventsMatch?.[1]) {
-      const user = requireAuthenticatedUser(req, res)
-      if (!user) return
-      const runId = decodeSegment(runEventsMatch[1])
-
-      let lastSentSequence = 0
-      let closed = false
-      let heartbeat: ReturnType<typeof setInterval> | undefined
-      let detachObserver = () => {}
-
-      const streamHandle = {
-        close: () => {
-          if (closed) return
-          closed = true
-          if (heartbeat) clearInterval(heartbeat)
-          detachObserver()
-          openSseResponses.delete(streamHandle)
-          if (!res.writableEnded) {
-            res.end()
-          }
-        },
-      }
-
-      const attached = runService.attachSseObserver(runId, user.id, (event) => {
-        if (closed) return
-        if (event.type === 'trace' && user.role !== 'admin') {
-          return
-        }
-        if (event.type === 'delta') {
-          if (event.payload.sequence <= lastSentSequence) return
-          lastSentSequence = event.payload.sequence
-        }
-        if (event.type === 'final' || event.type === 'failed') {
-          writeSseEvent(res, {
-            type: event.type,
-            payload: projectRunSnapshotForViewer(event.payload, user.role),
-          })
-          streamHandle.close()
-          return
-        }
-        writeSseEvent(res, event)
-      })
-
-      if (!attached) {
-        sendApiError(res, 404, 'NOT_FOUND', '运行记录不存在或无权访问。')
-        return
-      }
-
-      detachObserver = attached.unsubscribe
-      lastSentSequence = attached.snapshot.sequence
-
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      })
-      openSseResponses.add(streamHandle)
-      req.on('close', () => streamHandle.close())
-
-      const initialSnapshot = projectRunSnapshotForViewer(attached.snapshot, user.role)
-      writeSseEvent(res, { type: 'snapshot', payload: initialSnapshot })
-
-      if (initialSnapshot.status === 'completed') {
-        writeSseEvent(res, { type: 'final', payload: initialSnapshot })
-        streamHandle.close()
-        return
-      }
-      if (initialSnapshot.status === 'failed') {
-        writeSseEvent(res, { type: 'failed', payload: initialSnapshot })
-        streamHandle.close()
-        return
-      }
-
-      heartbeat = setInterval(() => {
-        if (!closed && !res.writableEnded) {
-          res.write(': keep-alive\n\n')
-        }
-      }, SSE_HEARTBEAT_MS)
-      heartbeat.unref?.()
-      return
-    }
-
-    // 6. Citation Preview
-    const citationMatch = pathname.match(/^\/api\/citations\/([^/]+)$/)
-    if (method === 'GET' && citationMatch?.[1]) {
-      const user = requireAuthenticatedUser(req, res)
-      if (!user) return
-      const citationId = decodeSegment(citationMatch[1])
-
-      const preview = await knowledge.preview({ userId: user.id, role: user.role }, citationId)
-      if (preview.status === 'not_found') {
-        sendApiError(res, 404, 'NOT_FOUND', '引用资料不存在或已被撤回。')
-        return
-      }
-      if (preview.status === 'forbidden') {
-        sendApiError(res, 403, 'FORBIDDEN', '当前账号无权查看该私密依据。')
-        return
-      }
-      sendJson(res, 200, preview.detail)
-      return
-    }
-
-    // 7. Answer Feedback
-    const feedbackMatch = pathname.match(/^\/api\/answers\/([^/]+)\/feedback$/)
-    if (method === 'POST' && feedbackMatch?.[1]) {
-      const user = requireAuthenticatedUser(req, res)
-      if (!user) return
-      const answerId = decodeSegment(feedbackMatch[1])
-
-      const body = await readJsonBody<SubmitFeedbackRequest>(req)
-      const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
-      if (reason.length < 2 || reason.length > 1000) {
-        sendApiError(res, 400, 'INVALID_INPUT', '反馈说明长度须为 2-1000 个字符。')
-        return
-      }
-
-      const saved = store.submitFeedback({ answerId, userId: user.id, reason })
-      if (!saved) {
-        sendApiError(res, 404, 'NOT_FOUND', '对应回答不存在或无权反馈。')
-        return
-      }
-      sendJson(res, 200, saved)
-      return
-    }
+    const context = { method, pathname, req, res, store, auth, runService, knowledge,
+      requireAuthenticatedUser, openSseResponses }
+    if (pathname.startsWith('/api/runs/')) return runRoutes(context)
+    if (/^\/api\/(?:conversations|citations|answers)(?:\/|$)/.test(pathname)) return conversationRoutes(context)
 
     sendApiError(res, 404, 'NOT_FOUND', '请求的接口不存在或将在后续批次开放。')
   }
@@ -649,7 +203,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
           if (!res.writableEnded) res.end()
           return
         }
-        if (error instanceof HttpRouteError) {
+        if (error instanceof HttpRouteError || error instanceof OpsError) {
           sendApiError(res, error.status, error.code, error.message)
           return
         }

@@ -8,6 +8,7 @@ export type RealtimeQueryKind = 'schedule_slots' | 'payment_order'
 export interface UnderstandResult {
   intent: TurnIntent
   purpose: KnowledgePurpose
+  requiresOfficialPolicy: boolean
   realtimeKind?: RealtimeQueryKind
   topicReset: boolean
   isUnderspecified: boolean
@@ -26,13 +27,15 @@ const BUSINESS_KEYWORD_PATTERN =
   /试听|约课|预约|改期|初审|复核|审核|交接|换班|请假|报名|退费|退课|合同|赠课|送课|优惠|折扣|特批|减免|名额|空位|余量|排课|付款|转账|订单|缴费|截图|客户|交付|优先级|资源|延期|人事|招聘|辞退/
 
 const SPECIFIC_TOPIC_PATTERN =
-  /试听|初审|复核|改期|交接|换班|报名|签约|退费|课程包|赠课|送课|优惠|折扣|交付|排期|探索|嫌慢/
+  /试听|初审|复核|改期|交接|换班|换.{0,3}班主任|转班|转岗|换岗|接手|接班|报名|签约|退费|课程包|赠课|送课|优惠|折扣|交付|排期|探索|嫌慢/
 
 const VAGUE_REQUEST_PATTERN =
   /怎么办|怎么弄|怎么处理|怎么回|怎么说|咋办|咋回|能批吗|能答应吗|可以吗|行不行|不满意|生气|投诉|反悔|出事|卡住|救命/
 
 const POLICY_KEYWORD_PATTERN =
   /规范|制度|流程|怎么约|怎么弄|怎么处理|怎么办理|规则|要求|前置|核对|交接|改期|审核|初审|复核|报名|退费|交付|优先级|资源|延期|准备什么/
+
+const OFFICIAL_POLICY_PATTERN = /制度|规定|规章|章程|规程|条文|条款|书面依据|报销标准|正式.{0,4}(?:流程|规则|规范)|第\s*[一二三四五六七八九十百\d]+\s*条/
 
 const CASE_KEYWORD_PATTERN = /家长|嫌|催|安抚|话术|怎么回|怎么跟.*说|怎么回复|案例|先例|赠课|送课|优惠|折扣|不满意|投诉/
 
@@ -124,6 +127,7 @@ export function analyzeTurn(input: {
     return {
       intent: 'realtime_record',
       purpose: 'mixed',
+      requiresOfficialPolicy: false,
       realtimeKind,
       topicReset: reset,
       isUnderspecified: false,
@@ -143,6 +147,7 @@ export function analyzeTurn(input: {
     return {
       intent: 'social',
       purpose: 'mixed',
+      requiresOfficialPolicy: false,
       topicReset: reset,
       isUnderspecified: false,
       conditions,
@@ -150,16 +155,22 @@ export function analyzeTurn(input: {
     }
   }
 
-  const hasSpecificAnchor = SPECIFIC_TOPIC_PATTERN.test(prompt)
+  const requiresOfficialPolicy = OFFICIAL_POLICY_PATTERN.test(prompt)
+  const hasSpecificAnchor = requiresOfficialPolicy || SPECIFIC_TOPIC_PATTERN.test(prompt)
   const isUnderspecified = !hasSpecificAnchor && (prompt.length <= 20 || VAGUE_REQUEST_PATTERN.test(prompt))
 
   const hitsPolicy = POLICY_KEYWORD_PATTERN.test(prompt)
   const hitsCase = CASE_KEYWORD_PATTERN.test(prompt)
 
+  if (requiresOfficialPolicy) {
+    return { intent: 'policy', purpose: 'policy', requiresOfficialPolicy, topicReset: reset,
+      isUnderspecified, conditions, riskFlags }
+  }
   if (hitsPolicy && hitsCase) {
     return {
       intent: 'mixed',
       purpose: 'mixed',
+      requiresOfficialPolicy,
       topicReset: reset,
       isUnderspecified,
       conditions,
@@ -170,6 +181,7 @@ export function analyzeTurn(input: {
     return {
       intent: 'case',
       purpose: 'case',
+      requiresOfficialPolicy,
       topicReset: reset,
       isUnderspecified,
       conditions,
@@ -179,6 +191,7 @@ export function analyzeTurn(input: {
   return {
     intent: 'policy',
     purpose: 'policy',
+    requiresOfficialPolicy,
     topicReset: reset,
     isUnderspecified,
     conditions,

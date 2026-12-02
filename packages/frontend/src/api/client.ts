@@ -60,6 +60,7 @@ export const authApi = {
 }
 
 export const workbenchApi = {
+  health: () => requestJson<{ knowledgeMode: 'mock' | 'service' }>('/api/health'),
   models: () => requestJson<ModelCatalogResponse>('/api/workbench/models'),
   listConversations: () => requestJson<{ conversations: ConversationSummary[] }>('/api/conversations'),
   createConversation: (payload: CreateConversationRequest) =>
@@ -109,7 +110,11 @@ export const reviewApi = {
     }),
 }
 
-export function subscribeRunEvents(runId: string, onEvent: (event: RunSseEvent) => void): () => void {
+export function subscribeRunEvents(
+  runId: string,
+  onEvent: (event: RunSseEvent) => void,
+  onConnectionError?: () => void,
+): () => void {
   const source = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`, { withCredentials: true })
   const handle = (type: RunSseEvent['type']) => (message: MessageEvent<string>) => {
     const payload = JSON.parse(message.data) as RunSseEvent['payload']
@@ -121,5 +126,6 @@ export function subscribeRunEvents(runId: string, onEvent: (event: RunSseEvent) 
   source.addEventListener('delta', handle('delta'))
   source.addEventListener('final', handle('final'))
   source.addEventListener('failed', handle('failed'))
+  if (onConnectionError) source.addEventListener('error', onConnectionError)
   return () => source.close()
 }

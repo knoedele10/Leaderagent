@@ -11,16 +11,37 @@ export interface ViewerContext {
   role: UserRole
 }
 
+export interface KnowledgeConditions {
+  campus?: string
+  format?: 'online' | 'offline'
+  pendingQuestion?: string
+  [key: string]: string | undefined
+}
+
+export type KnowledgePurpose = 'policy' | 'case' | 'mixed'
+
+export type EvidenceBucketStatus =
+  | { status: 'candidates' }
+  | { status: 'no_match' }
+  | { status: 'missing_conditions'; missingConditions: string[] }
+
 export interface KnowledgeRetrieveInput {
   viewer: ViewerContext
   query: string
-  conditions?: Record<string, string>
+  conditions?: KnowledgeConditions
+  purpose?: KnowledgePurpose
 }
 
 export interface KnowledgeRetrieveResult {
   citations: CitationItem[]
-  leaderTrace?: LeaderReasoningTrace
+  documents?: CitationItem[]
+  memories?: CitationItem[]
+  matchStatus?: 'candidates' | 'no_match'
   missingConditions?: string[]
+  evidence?: Partial<Record<'policy' | 'case', EvidenceBucketStatus>>
+  conflictDetected?: boolean
+  conflictSummary?: string
+  leaderTrace?: LeaderReasoningTrace
 }
 
 export type KnowledgePreviewResult =

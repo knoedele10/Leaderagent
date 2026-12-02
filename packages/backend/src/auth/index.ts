@@ -1,10 +1,22 @@
-import type { AuthUser, UserRole } from '@leader/shared'
+import type { AuthUser } from '@leader/shared'
 
-/** 认证与三角色 RBAC 模块占位（后续实现 scrypt 密码哈希、Cookie 会话及角色守卫）。 */
+export { hashPassword, verifyPassword } from './password.js'
+export {
+  AuthService,
+  DEFAULT_SESSION_TTL_SECONDS,
+  SESSION_COOKIE_NAME,
+  buildClearSessionCookie,
+  buildSessionCookie,
+  hasRole,
+  hashSessionToken,
+  parseSessionToken,
+  resolveSeedAccounts,
+  type AuthMutationResult,
+  type AuthServiceErrorResult,
+  type AuthSessionIssuedResult,
+  type SeedAccountSpec,
+} from './service.js'
+
 export interface AuthContext {
   user: AuthUser
-}
-
-export function hasRole(user: Pick<AuthUser, 'role'>, allowed: readonly UserRole[]): boolean {
-  return allowed.includes(user.role)
 }

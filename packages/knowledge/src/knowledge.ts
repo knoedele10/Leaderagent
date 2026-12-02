@@ -253,11 +253,17 @@ export class KnowledgeStore {
     return [...this.rankedPassages(buildMatch(query), conditions, "sample", retrievalLimit)];
   }
 
-  searchReviewed(query: string, conditions: SearchConditions) {
-    return selectScopedMatches(this.rankedPassages(buildMatch(query), conditions, "reviewed", -1), conditions);
+  searchReviewed(query: string, conditions: SearchConditions, kind: KnowledgeDocumentKind | null = null) {
+    return selectScopedMatches(this.rankedPassages(buildMatch(query), conditions, "reviewed", -1, kind), conditions);
   }
 
-  private *rankedPassages(match: string, conditions: SearchConditions, status: KnowledgePassage["status"] | null, limit: number) {
+  private *rankedPassages(
+    match: string,
+    conditions: SearchConditions,
+    status: KnowledgePassage["status"] | null,
+    limit: number,
+    kind: KnowledgeDocumentKind | null = null,
+  ) {
     if (!match) return;
     const rows = this.db.prepare(`
       SELECT ${selectedPassage}, d.scope_json AS scopeJson
@@ -266,12 +272,17 @@ export class KnowledgeStore {
       JOIN knowledge_documents d ON d.document_id = p.document_id AND d.version = p.version
       WHERE knowledge_search MATCH ? AND d.active = 1 AND d.withdrawn = 0
         AND (? IS NULL OR d.status = ?)
+        AND (? IS NULL OR d.kind = ?)
         AND (? IS NULL OR COALESCE(json_extract(d.scope_json, '$.campus.kind'), 'unknown') <> 'specific'
           OR EXISTS (SELECT 1 FROM json_each(d.scope_json, '$.campus.names') WHERE value = ?))
         AND (? IS NULL OR COALESCE(json_extract(d.scope_json, '$.format'), 'unknown') IN ('unknown', 'any', ?))
       ORDER BY bm25(knowledge_search, 3.0, 2.0, 1.0), p.row_id
       LIMIT ?
-    `).iterate(match, status, status, conditions.campus ?? null, conditions.campus ?? null, conditions.format ?? null, conditions.format ?? null, limit);
+    `).iterate(
+      match, status, status, kind, kind,
+      conditions.campus ?? null, conditions.campus ?? null,
+      conditions.format ?? null, conditions.format ?? null, limit,
+    );
     for (const row of rows) yield toPassage(row);
   }
 

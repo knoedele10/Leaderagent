@@ -10,6 +10,11 @@ export type KnowledgeVisibility = 'public' | 'private'
 export type KnowledgeViewer = { userId: string; role: 'employee' | 'leader' | 'admin' }
 export type KnowledgeEvidenceKind = KnowledgeDocumentKind | 'judgment'
 export type KnowledgeCondition = keyof SearchConditions
+export type KnowledgeEvidenceBucket = 'policy' | 'case'
+export type KnowledgeSearchPurpose = KnowledgeEvidenceBucket | 'mixed'
+export type KnowledgeEvidenceStatus =
+  | { status: 'candidates' | 'no_match' }
+  | { status: 'missing_conditions'; missingConditions: KnowledgeCondition[] }
 
 export interface KnowledgeCitation {
   citationId: string
@@ -32,6 +37,7 @@ export interface KnowledgeRetrieveInput {
   viewer: KnowledgeViewer
   query: string
   conditions?: SearchConditions
+  purpose?: KnowledgeSearchPurpose
 }
 
 export interface KnowledgeRetrieveResult {
@@ -39,6 +45,7 @@ export interface KnowledgeRetrieveResult {
   memories: KnowledgeCitation[]
   matchStatus: 'candidates' | 'no_match'
   missingConditions: KnowledgeCondition[]
+  evidence?: Partial<Record<KnowledgeEvidenceBucket, KnowledgeEvidenceStatus>>
 }
 
 export type SharedMemoryKind = 'principle' | 'case'

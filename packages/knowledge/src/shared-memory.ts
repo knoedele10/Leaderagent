@@ -248,8 +248,8 @@ export class SharedMemoryStore {
     })
   }
 
-  search(viewer: KnowledgeViewer, query: string, conditions: SearchConditions) {
-    return selectScopedMatches(this.rankedMatches(viewer, buildMatch(query)), conditions)
+  search(viewer: KnowledgeViewer, query: string, conditions: SearchConditions, kind: SharedMemoryKind | null = null) {
+    return selectScopedMatches(this.rankedMatches(viewer, buildMatch(query), kind), conditions)
   }
 
   preview(viewer: KnowledgeViewer, memoryId: string, revision: number): KnowledgePreview {
@@ -282,16 +282,17 @@ export class SharedMemoryStore {
     }
   }
 
-  private *rankedMatches(viewer: KnowledgeViewer, match: string) {
+  private *rankedMatches(viewer: KnowledgeViewer, match: string, kind: SharedMemoryKind | null) {
     if (!match) return
     const rows = this.db.prepare(`
       SELECT m.*
       FROM knowledge_memory_search JOIN knowledge_memory_revisions m ON m.row_id = knowledge_memory_search.rowid
       WHERE knowledge_memory_search MATCH ? AND m.status = 'published'
+        AND (? IS NULL OR m.kind = ?)
         AND (m.visibility = 'public' OR ? = 'leader')
         AND NOT EXISTS (${invalidSource}) AND NOT EXISTS (${replacedPolicy})
       ORDER BY bm25(knowledge_memory_search, 3.0, 1.0), m.row_id
-    `).iterate(match, viewer.role)
+    `).iterate(match, kind, kind, viewer.role)
     for (const result of rows) {
       const row = result as unknown as MemoryRow
       yield asCitation(row)

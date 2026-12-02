@@ -116,7 +116,7 @@
 
 | 方法 | 输入 | 返回 |
 | --- | --- | --- |
-| `retrieve` | `{ viewer, query, conditions? }`，条件支持 `campus`、`format` | `{ documents, memories, matchStatus, missingConditions }`。命中项带引用 ID、类别、可见性和文本，私密经验仅领导可见。 |
+| `retrieve` | `{ viewer, query, conditions?, purpose? }`，条件支持 `campus`、`format` | `{ documents, memories, matchStatus, missingConditions, evidence? }`。命中项带引用 ID、类别、可见性和文本，私密经验仅领导可见。 |
 | `preview` | `(viewer, citationId)` | `ok` 与详情、`forbidden` 或 `not_found`。经验详情带适用条件、例外和出处。 |
 | `saveMemoryDraft` | `{ actor, requestId, memoryId?, expectedRevision?, kind, title, conclusion, sourceCitationIds, applicability?, exceptions?, scope?, visibility }` | `{ memoryId, revision, status: 'draft' }` |
 | `publishMemory` | `{ actor, requestId, memoryId, revision }` | `{ memoryId, revision, status: 'published', citationId }` |
@@ -127,3 +127,17 @@
 适配器应分别处理制度、事实、案例和判断，限制私密经验流入面向员工的回答。候选命中不代表答案有依据，回答侧仍需核对原文是否支持结论。个体学员实时状态由业务系统提供。后端接入深聊确认或复盘纠错时，先准备经确认的脱敏出处，再用固定请求 ID 调用经验发布流程。
 
 问题已指定校区或试听形式时，制度与原则的对应范围须明确覆盖该条件。范围为 `unknown` 或缺少字段的制度与原则无法支持这类指定范围的检索。已有历史引用是否可预览仍按权限、来源和撤回状态处理。
+
+### 按用途检索
+
+调用方根据问题传入 `purpose`。省略时沿用通用检索，返回格式也保持原样。
+
+| 用途 | 返回的依据 |
+| --- | --- |
+| `policy` | 当前有效且已审核的制度资料。 |
+| `case` | 已审核的案例资料，以及有权查看的已发布共享案例。优先返回资料库案例，剩余名额补共享案例。两种来源合计最多 6 条。 |
+| `mixed` | 制度和案例独立检索，各最多 6 条。制度排在案例资料前，共享案例仍在 `memories` 中。 |
+
+仅显式指定用途时返回 `evidence`，按请求的类别包含 `policy`、`case` 或两者。每类的 `status` 为 `candidates`、`missing_conditions` 或 `no_match`。缺少适用条件且没有可用候选时，该类状态带上 `missingConditions`。顶层 `missingConditions` 汇总尚缺条件的类别，`matchStatus` 表示本轮是否找到任一类候选。
+
+例如混合查找可以同时返回 `policy: { status: 'no_match' }` 和 `case: { status: 'candidates' }`。这表示可以提供案例参考，办理结论仍缺制度依据。后端接入时保留各类状态。

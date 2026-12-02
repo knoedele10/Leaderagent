@@ -27,9 +27,12 @@ npm test
 npm run knowledge:search -- "孩子试听时间有冲突怎么换" --samples
 npm run knowledge:search -- "试听安排" --campus "武汉校区" --format online
 npm run knowledge:search -- "试听临时取消怎么回复" --db .data/knowledge-reference.sqlite --samples
+npm run knowledge:search -- "线下试听能改期吗？怎么回复家长？" --campus "武汉校区" --format offline --purpose mixed
 ```
 
 默认查询按员工角色读取已审核资料和已发布的共享经验。加 `--samples` 单独查样例。结果包含命中的章节、版本、引用和原文。导入新内容时递增资料版本，校区和试听形式未核定时可标记为 `unknown`。旧资料需作废时按版本撤回，便于已有引用正确失效。
+
+正式检索可用 `--purpose policy` 查制度、`--purpose case` 查案例、`--purpose mixed` 查两类，输出中按类报告候选、缺条件或无命中。样例查询通过 `--samples` 独立运行。当前本机库里的样例仍可用来演示，正式用途的验收使用隔离的合成已审核资料。
 
 本机业务素材按来源保存在 Git 忽略的 `.data/academic-corpus/`。复现整理流程可查看目录内的资料台账、`Prepare.ps1` 和 `Prepare-Workbook.py`。台账中的 K01–K20 在单独的本地参考库。团队成员可以用仓库自带的脱敏样例运行自动化测试，并单独导入有权使用的业务资料。
 

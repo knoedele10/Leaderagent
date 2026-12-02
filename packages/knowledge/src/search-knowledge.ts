@@ -14,13 +14,19 @@ function main(args: string[]) {
       samples: { type: 'boolean' },
       campus: { type: 'string' },
       format: { type: 'string' },
+      purpose: { type: 'string' },
     },
   })
   const query = positionals.join(' ').trim()
   const format = values.format
+  const purpose = values.purpose
   if (!query || (format !== undefined && format !== 'online' && format !== 'offline')) {
-    throw new Error('用法：npm run knowledge:search -- "问题" [--db 数据库路径] [--samples] [--campus 校区名称] [--format online|offline]')
+    throw new Error('用法：npm run knowledge:search -- "问题" [--db 数据库路径] [--samples | --purpose policy|case|mixed] [--campus 校区名称] [--format online|offline]')
   }
+  if (purpose !== undefined && purpose !== 'policy' && purpose !== 'case' && purpose !== 'mixed') {
+    throw new Error('--purpose 须为 policy、case 或 mixed。')
+  }
+  if (values.samples && purpose !== undefined) throw new Error('--purpose 用于正式检索，请移除 --samples。')
   const conditions: SearchConditions = { campus: values.campus?.trim() || undefined, format }
   const db = openDatabase(values.db)
   try {
@@ -31,7 +37,7 @@ function main(args: string[]) {
     }
     const service = new KnowledgeService(db)
     const viewer = { userId: 'local-preview', role: 'employee' } as const
-    console.log(JSON.stringify({ query, dataset: 'reviewed', ...service.retrieve({ viewer, query, conditions }) }, null, 2))
+    console.log(JSON.stringify({ query, dataset: 'reviewed', ...service.retrieve({ viewer, query, conditions, purpose }) }, null, 2))
   } finally {
     db.close()
   }

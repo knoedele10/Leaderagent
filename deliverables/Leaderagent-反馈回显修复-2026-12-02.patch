@@ -1,0 +1,440 @@
+diff --git a/backend/src/contracts.ts b/backend/src/contracts.ts
+index 539fc336d220eeaec5061f82925529137226cb42..b0a81c55a24b1c52592c8e605e74e630068642e5 100644
+--- a/backend/src/contracts.ts
++++ b/backend/src/contracts.ts
+@@ -75,6 +75,7 @@ export function isSocialAnswer(answer?: Answer): boolean {
+   return answer?.kind === 'conversation' && answer.conversationMode === 'social'
+ }
+ export type ApiError = { code: string; message: string }
++export type SavedFeedback = { feedbackId: string; reason: string }
+ 
+ export interface Run {
+   id: string
+@@ -86,6 +87,7 @@ export interface Run {
+   modelId?: string
+   trace?: RunTraceStep[]
+   answer?: Answer
++  feedback?: SavedFeedback
+   error?: ApiError
+ }
+ 
+diff --git a/backend/src/workbench-store.ts b/backend/src/workbench-store.ts
+index 489557090c2210b519a94c1053f4b0952a5d74d1..a7221524f66a3a071a1622f4eba3fa36d39a696f 100644
+--- a/backend/src/workbench-store.ts
++++ b/backend/src/workbench-store.ts
+@@ -9,12 +9,15 @@ import type {
+ type Row = {
+   id: string; conversation_id: string; message_id: string; status: Run['status']; sequence: number;
+   text: string; model_id: string | null; answer: string | null; error: string | null; trace: string | null;
++  feedback_id: string | null; feedback_reason: string | null;
+ }
+ 
+ type ReferenceRow = PassageKey & { referenceId: string }
+ type MessageRow = { id: string; question: string; rowid: number; attachment_id: string | null }
+ type ModelSelection = { requested?: string; resolve: (requested?: string, mediaType?: AttachmentMediaType) => string }
+-const runWithModel = 'SELECT runs.*, messages.model_id FROM runs JOIN messages ON messages.id = runs.message_id'
++const runWithDetails = `SELECT runs.*, messages.model_id, feedback.id AS feedback_id, feedback.reason AS feedback_reason
++  FROM runs JOIN messages ON messages.id = runs.message_id
++  LEFT JOIN feedback ON feedback.answer_id = runs.answer_id`
+ const attachmentFields = 'attachments.id AS attachmentId, name, media_type AS mediaType, length(bytes) AS size'
+ const attachmentLifetime = 24 * 60 * 60 * 1000
+ 
+@@ -33,6 +36,8 @@ function toRun(row: Row): Run {
+     ...(row.model_id ? { modelId: row.model_id } : {}),
+     ...(row.trace ? { trace: JSON.parse(row.trace) as RunTraceStep[] } : {}),
+     ...(row.answer ? { answer: JSON.parse(row.answer) as Answer } : {}),
++    ...(row.feedback_id !== null && row.feedback_reason !== null
++      ? { feedback: { feedbackId: row.feedback_id, reason: row.feedback_reason } } : {}),
+     ...(row.error ? { error: JSON.parse(row.error) as ApiError } : {}),
+   }
+ }
+@@ -242,7 +247,7 @@ export class WorkbenchStore {
+   }
+ 
+   ownedRun(sessionId: string, id: string): Run {
+-    const row = this.db.prepare(`${runWithModel} JOIN conversations ON conversations.id = runs.conversation_id
++    const row = this.db.prepare(`${runWithDetails} JOIN conversations ON conversations.id = runs.conversation_id
+       WHERE runs.id = ? AND conversations.session_id = ?`).get(id, sessionId) as Row | undefined
+     if (!row) throw notFound()
+     return toRun(row)
+@@ -353,13 +358,13 @@ export class WorkbenchStore {
+   }
+ 
+   private run(id: string): Run {
+-    const row = this.db.prepare(`${runWithModel} WHERE runs.id = ?`).get(id) as Row | undefined
++    const row = this.db.prepare(`${runWithDetails} WHERE runs.id = ?`).get(id) as Row | undefined
+     if (!row) throw notFound()
+     return toRun(row)
+   }
+ 
+   private latestRun(messageId: string): Run {
+-    return toRun(this.db.prepare(`${runWithModel} WHERE runs.message_id = ? ORDER BY runs.rowid DESC LIMIT 1`).get(messageId) as Row)
++    return toRun(this.db.prepare(`${runWithDetails} WHERE runs.message_id = ? ORDER BY runs.rowid DESC LIMIT 1`).get(messageId) as Row)
+   }
+ 
+   private transaction<T>(work: () => T): T {
+diff --git a/backend/test/workbench.test.ts b/backend/test/workbench.test.ts
+index 89b74ee1c8581bcb877f5a988f67710dc9c430b8..1838dd6a14c3d5a5a4f35445d41cd3a7e2b662bb 100644
+--- a/backend/test/workbench.test.ts
++++ b/backend/test/workbench.test.ts
+@@ -218,12 +218,21 @@ test('isolates anonymous histories, runs, streams, previews and feedback, and de
+     const citation = answer.citations[0]
+     assert.ok(citation)
+     assert.equal(citation.version, '1')
+-    const ownerHistory = await app.inject({ url: `/api/conversations/${conversationId}`, headers: { cookie: owner } })
+-    assert.equal(ownerHistory.json<Conversation>().exchanges.length, 1)
++    const historyUrl = `/api/conversations/${conversationId}`
++    const getHistory = (cookie: string) => app.inject({ url: historyUrl, headers: { cookie } })
++    const ownerHistory = await getHistory(owner)
++    assert.equal(ownerHistory.statusCode, 200)
++    const { exchanges } = ownerHistory.json<Conversation>()
++    assert.equal(exchanges.length, 1)
++    const historyRun = exchanges[0]?.run
++    assert.ok(historyRun)
++    assert.equal(historyRun.answer?.id, answer.id)
++    assert.equal(Object.hasOwn(historyRun, 'feedback'), false)
++    assert.equal(Object.hasOwn(completed, 'feedback'), false)
+     const otherHistory = await app.inject({ url: '/api/conversations', headers: { cookie: visitor } })
+     assert.deepEqual(otherHistory.json(), { conversations: [] })
+     for (const url of [
+-      `/api/conversations/${conversationId}`,
++      historyUrl,
+       `/api/runs/${runId}`,
+       `/api/runs/${runId}/events`,
+       previewPath(citation),
+@@ -241,9 +250,20 @@ test('isolates anonymous histories, runs, streams, previews and feedback, and de
+     assert.equal((await feedback(visitor, '另一会话')).statusCode, 404)
+     const saved = await feedback(owner, '请核对适用校区。')
+     assert.equal(saved.statusCode, 200)
+-    const updated = await feedback(owner, '请补充适用校区。')
++    const savedFeedback = saved.json<{ feedbackId: string }>()
++    assert.ok(savedFeedback.feedbackId)
++    const reason = '请补充适用校区。'
++    const updated = await feedback(owner, reason)
++    assert.equal(updated.statusCode, 200)
+     assert.deepEqual(updated.json(), saved.json())
+-    assert.equal(db.prepare('SELECT reason FROM feedback WHERE answer_id = ?').get(answer.id)?.reason, '请补充适用校区。')
++    assert.deepEqual(db.prepare('SELECT id AS feedbackId, reason FROM feedback WHERE answer_id = ?').all(answer.id)
++      .map((row) => ({ ...row })), [{ ...savedFeedback, reason }])
++    const restored = await getHistory(owner)
++    assert.equal(restored.statusCode, 200)
++    assert.deepEqual(restored.json<Conversation>().exchanges[0]?.run.feedback, { ...savedFeedback, reason })
++    assert.deepEqual((await getRun(app, owner, runId)).feedback, { ...savedFeedback, reason })
++    assert.equal((await getHistory(visitor)).statusCode, 404)
++    assert.equal((await app.inject({ url: `/api/runs/${runId}`, headers: { cookie: visitor } })).statusCode, 404)
+   } finally {
+     await app.close()
+     db.close()
+@@ -383,7 +403,10 @@ test('a reopened database preserves history and an interrupted run can be retrie
+   const session = createHash('sha256').update(token).digest('hex')
+   const cookie = `leader_session=${token}`
+   const conversationId = randomUUID()
++  const answerId = randomUUID()
++  const reason = '请保留此前的反馈。'
+   const initialDb = openDatabase(path)
++  let savedFeedback: { feedbackId: string }
+   let previous: Submission
+   let original: Submission
+   try {
+@@ -393,8 +416,9 @@ test('a reopened database preserves history and an interrupted run can be retrie
+     oldStore.createConversation(session, conversationId)
+     previous = oldStore.submit(session, conversationId, randomUUID(), '此前的问题').submission
+     oldStore.complete(previous.runId, {
+-      id: randomUUID(), kind: 'insufficient', title: '此前的回答', steps: ['资料待补齐'], citations: [],
++      id: answerId, kind: 'insufficient', title: '此前的回答', steps: ['资料待补齐'], citations: [],
+     }, [])
++    savedFeedback = oldStore.saveFeedback(session, answerId, reason)
+     original = oldStore.submit(session, conversationId, randomUUID(), question).submission
+     oldStore.append(original.runId, '先前的答复片段')
+   } finally {
+@@ -405,7 +429,9 @@ test('a reopened database preserves history and an interrupted run can be retrie
+   const app = createApp({ db, chunkDelay: 0 })
+   try {
+     await app.listen({ host: '127.0.0.1', port: 0 })
+-    assert.equal((await getRun(app, cookie, previous.runId)).answer?.title, '此前的回答')
++    const previousRun = await getRun(app, cookie, previous.runId)
++    assert.equal(previousRun.answer?.title, '此前的回答')
++    assert.deepEqual(previousRun.feedback, { ...savedFeedback, reason })
+     const interrupted = await getRun(app, cookie, original.runId)
+     assert.equal(interrupted.status, 'failed')
+     assert.equal(interrupted.error?.code, 'INTERRUPTED')
+@@ -419,8 +445,13 @@ test('a reopened database preserves history and an interrupted run can be retrie
+     assert.deepEqual((await retry()).json(), next)
+     assert.equal((await untilFinished(app, cookie, next.runId)).status, 'completed')
+     const history = await app.inject({ url: `/api/conversations/${conversationId}`, headers: { cookie } })
++    assert.equal(history.statusCode, 200)
+     const exchanges = history.json<Conversation>().exchanges
+     assert.deepEqual(exchanges.map(({ id, run }) => [id, run.id]), [[previous.messageId, previous.runId], [next.messageId, next.runId]])
++    assert.deepEqual(exchanges[0]?.run.feedback, { ...savedFeedback, reason })
++    const retriedRun = exchanges[1]?.run
++    assert.ok(retriedRun)
++    assert.equal(Object.hasOwn(retriedRun, 'feedback'), false)
+   } finally {
+     await app.close()
+     db.close()
+diff --git a/docs/BACKEND_API.md b/docs/BACKEND_API.md
+index ffb0048e0ce9cbd1c0ab7a90f24b9dd29aa4e50c..0a4fe0c6bb3c0faa3e5c53268bddef5f8c996eb3 100644
+--- a/docs/BACKEND_API.md
++++ b/docs/BACKEND_API.md
+@@ -26,7 +26,7 @@
+ | `GET /api/runs/:id/events` | 打开该次运行的 SSE，事件见下文。 |
+ | `POST /api/runs/:id/retry` | 重试对话中最近一条提问的失败运行。成功返回 `202`、原 `messageId` 与新 `runId`。同一运行上的重复重试返回已有结果。 |
+ | `GET /api/knowledge/:id/preview?version=…&passageId=…` | 返回该片段的 `documentId`、`version`、`passageId`、`title`、`section`、`status`、`source`、`text`。路径中的 `id` 是资料 ID。 |
+-| `POST /api/messages/:id/feedback` | 路径中的 `id` 使用 `run.answer.id`。传 `{"reason":"…"}`，返回 `{"feedbackId":"…"}`。再次提交同一回答的反馈会更新内容。 |
++| `POST /api/messages/:id/feedback` | 路径中的 `id` 使用 `run.answer.id`。传 `{"reason":"…"}`，返回 `{"feedbackId":"…"}`。再次提交同一回答的反馈会更新内容并保留原编号。 |
+ 
+ 提交消息示例：
+ 
+@@ -57,6 +57,8 @@ HTTP 错误返回 `{"error":{"code":"…","message":"…"}}`，分别提供可
+ 
+ `Run` 包含 `id`、`conversationId`、`messageId`、`status`、`sequence` 和 `text`。`status` 取 `running`、`completed` 或 `failed`。完成时提供 `answer`，其 `kind` 可以是 `answered`、`needs_more_info`、`insufficient`、`needs_verification`、`attachment_read` 或 `conversation`，分别对应有依据的业务答复、需要补问、现有资料不足、需要核实业务实际状态、附件阅读和普通对话。失败时提供 `error`，结构为 `{code,message}`。
+ 
++已保存的答复反馈随所属会话的 `Run` 返回为 `feedback: { feedbackId, reason }`。没有反馈的运行省略这个字段。
++
+ 连接开始先发送 `snapshot`，携带完整的 `Run`，包括重连前累积的文本和序号。运行中发送 `delta`，其 `text` 是该段新文本。终态通过 `final` 或 `failed` 发送完整 `Run` 后关闭连接。首条 `snapshot` 已是终态时，可直接按其结果完成界面显示。断线后可重连或通过 `GET /api/runs/:id` 读取最新快照。
+ 
+ ```text
+diff --git a/docs/PROGRESS.md b/docs/PROGRESS.md
+index 0056157581b4d98dc74ae2e83514b3c020ffe13e..dfa70a689bd04a7aea11b2f575ff9c71d0649b5f 100644
+--- a/docs/PROGRESS.md
++++ b/docs/PROGRESS.md
+@@ -1,6 +1,12 @@
+ # Leader 智能体项目进度
+ 
+-更新日期 2026-12-01 · 个人知识库与长期记忆后端已验证
++更新日期 2026-12-02 · 对话工作台五项本地复测通过
++
++## 对话工作台五项复测
++
++- **反馈回显已修复**。在 12 月 1 日交接版中，反馈提交成功并写入 SQLite，刷新后历史接口遗漏已保存的反馈。历史与运行详情现在返回原答复的反馈编号和原因。提交成功后答复显示「反馈已提交」，再次打开可读回原因。提交失败保留当前输入，更新原因沿用原编号。
++- **本地联调通过**。在隔离的 Edge 配置中核验新建、历史、查看原文、反馈和「我的记忆」。未发送的草稿刷新后清空，两段已发送对话可切换，已选历史恢复，原文可重新打开。个人偏好与来源刷新后保留，临时对话隐藏「记住这点」，另一匿名会话的历史和记忆均为空。重启后端并沿用同一文件 SQLite 后，从原历史读回了答复、原文、反馈和个人记忆。同一答复仍只有一条反馈记录，编号和更新后的原因一致。
++- **检查结果**。类型检查、生产构建、70 项后端测试与 3 项前端专项测试通过。联调使用本地规则、匿名会话与合成试听资料。正式员工账号和真实教务资料待业务验收。
+ 
+ ## 试听判断 P0 后端回归
+ 
+diff --git a/frontend/src/ActionDraftBar.tsx b/frontend/src/ActionDraftBar.tsx
+index 73205eaed255f1fc4c404cebcebad70d36a73eca..6875c756ddcc7b0d01d1d978a2227ab891e9053c 100644
+--- a/frontend/src/ActionDraftBar.tsx
++++ b/frontend/src/ActionDraftBar.tsx
+@@ -6,18 +6,20 @@ interface ActionDraftBarProps {
+   onCopy: () => void
+   copyLabel?: string
+   onFeedback?: () => void
++  feedbackSaved?: boolean
+   draft?: string
+   onDraftChange?: (value: string) => void
+   onCopyDraft: (value: string) => void
+   onCandidate?: () => void
+ }
+ 
+-export function ActionDraftBar({ copied, onCopy, copyLabel = '复制清单', onFeedback, draft, onDraftChange, onCopyDraft, onCandidate }: ActionDraftBarProps) {
++export function ActionDraftBar({ copied, onCopy, copyLabel = '复制清单', onFeedback, feedbackSaved, draft, onDraftChange, onCopyDraft, onCandidate }: ActionDraftBarProps) {
+   const [open, setOpen] = useState(false)
+   const draftId = useId()
+   const evidenceHintId = useId()
+   const candidateUnavailable = draft !== undefined && !onCandidate
+   const CopyIcon = copied ? Check : Copy
++  const FeedbackIcon = feedbackSaved ? Check : CircleAlert
+ 
+   return (
+     <>
+@@ -39,7 +41,7 @@ export function ActionDraftBar({ copied, onCopy, copyLabel = '复制清单', onF
+         )}
+         {onFeedback && (
+           <button className="button-secondary" type="button" onClick={onFeedback} aria-haspopup="dialog">
+-            <CircleAlert size={16} aria-hidden="true" />反馈有误
++            <FeedbackIcon size={16} aria-hidden="true" />{feedbackSaved ? '反馈已提交' : '反馈有误'}
+           </button>
+         )}
+       </div>
+diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index a616d95186c04696ae1609c3d4d6f5a1a800cffe..01a19732e50c2124730ad68e70d1ec0478653bcc 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -111,7 +111,9 @@ export function App({ initialPreferences }: { initialPreferences: WorkbenchPrefe
+   const [sendPulse, setSendPulse] = useState<{ left: number; top: number; key: number } | null>(null)
+   const [showLatest, setShowLatest] = useState(false)
+   const [referenceSelection, setReferenceSelection] = useState<{ citation: CitationReference; requestKey: number } | null>(null)
+-  const [feedbackMessageId, setFeedbackMessageId] = useState<string | null>(null)
++  const [feedbackTarget, setFeedbackTarget] = useState<{
++    answerId: string; conversationId: string; runId: string; savedReason?: string;
++  } | null>(null)
+   const [toast, setToast] = useState<{ message: string; copiedId?: string } | null>(null)
+   const workspaceScrollRef = useRef<HTMLDivElement>(null)
+   const sidebarRef = useRef<HTMLElement>(null)
+@@ -391,20 +393,21 @@ export function App({ initialPreferences }: { initialPreferences: WorkbenchPrefe
+   }
+ 
+   async function submitFeedback(reason: string): Promise<boolean> {
+-    if (!feedbackMessageId) return false
++    if (!feedbackTarget) return false
+     try {
+-      await sendFeedback(feedbackMessageId, reason)
++      const { feedbackId } = await sendFeedback(feedbackTarget.answerId, reason)
++      workbench.recordFeedback(feedbackTarget.conversationId, feedbackTarget.runId, { feedbackId, reason })
+     } catch {
+       return false
+     }
+     setToast({ message: '反馈已提交' })
+-    setFeedbackMessageId((current) => current === feedbackMessageId ? null : current)
++    setFeedbackTarget((current) => current === feedbackTarget ? null : current)
+     return true
+   }
+ 
+   return (
+     <div className="workbench" onKeyDown={(event) => {
+-      if (event.key === 'Escape' && referenceVisible && !feedbackMessageId && !personalCenterSection && !candidate && !remember) {
++      if (event.key === 'Escape' && referenceVisible && !feedbackTarget && !personalCenterSection && !candidate && !remember) {
+         event.preventDefault()
+         closeReferencePanel()
+       }
+@@ -562,7 +565,11 @@ export function App({ initialPreferences }: { initialPreferences: WorkbenchPrefe
+                       onFill={workbench.view === 'server' && exchange === activeClarification ? fillClarification : undefined}
+                       onCopy={(answer) => void copyAnswer(exchange.id, answer)}
+                       onOpenCitation={(citation, trigger) => openReferencePanel(trigger, citation)}
+-                      onFeedback={setFeedbackMessageId}
++                      onFeedback={(answerId) => {
++                        if (exchange.runId) setFeedbackTarget({
++                          answerId, conversationId: workbench.activeId, runId: exchange.runId, savedReason: exchange.feedback?.reason,
++                        })
++                      }}
+                       onRetry={() => void workbench.retryExchange(exchange.id)}
+                       onResend={() => {
+                         if (workbench.resendExchange(exchange.id)) stickToBottom.current = true
+@@ -729,7 +736,8 @@ export function App({ initialPreferences }: { initialPreferences: WorkbenchPrefe
+           onClose={() => setPersonalCenterSection(null)}
+         />
+       )}
+-      {feedbackMessageId && <FeedbackDialog onClose={() => setFeedbackMessageId(null)} onSubmit={submitFeedback} />}
++      {feedbackTarget && <FeedbackDialog initialReason={feedbackTarget.savedReason}
++        onClose={() => setFeedbackTarget(null)} onSubmit={submitFeedback} />}
+     </div>
+   )
+ }
+diff --git a/frontend/src/ExchangeView.tsx b/frontend/src/ExchangeView.tsx
+index bb413af5db0294eab193120ab6ec7b44c8846429..6496983b59e63c60478d0254f2ac57f19b6cfb22 100644
+--- a/frontend/src/ExchangeView.tsx
++++ b/frontend/src/ExchangeView.tsx
+@@ -173,6 +173,7 @@ export function ExchangeView({
+               onCopy={() => onCopy(answer)}
+               copyLabel={answer.kind === 'conversation' ? '复制回答' : undefined}
+               onFeedback={assistantMessageId ? () => onFeedback(assistantMessageId) : undefined}
++              feedbackSaved={Boolean(exchange.feedback)}
+               draft={answer.kind === 'answered' ? actionDraft ?? createActionDraft(answer) : undefined}
+               onDraftChange={onDraftChange}
+               onCopyDraft={onCopyDraft}
+diff --git a/frontend/src/WorkbenchDialogs.tsx b/frontend/src/WorkbenchDialogs.tsx
+index 20afd4bd24e0a2cfcda8555e54fc5f3a46f8d0ef..82bb9188d2613597480bdf1474975aafb000e8a9 100644
+--- a/frontend/src/WorkbenchDialogs.tsx
++++ b/frontend/src/WorkbenchDialogs.tsx
+@@ -71,13 +71,14 @@ export function WorkbenchDialog({
+ interface FeedbackDialogProps {
+   onClose: () => void;
+   onSubmit: (reason: string) => Promise<boolean>;
++  initialReason?: string;
+ }
+ 
+-export function FeedbackDialog({ onClose, onSubmit }: FeedbackDialogProps) {
++export function FeedbackDialog({ onClose, onSubmit, initialReason = "" }: FeedbackDialogProps) {
+   const reasonField = useRef<HTMLTextAreaElement>(null);
+   const reasonId = useId();
+   const errorId = useId();
+-  const [reason, setReason] = useState("");
++  const [reason, setReason] = useState(initialReason);
+   const [showError, setShowError] = useState(false);
+   const [saveFailed, setSaveFailed] = useState(false);
+   const [saving, setSaving] = useState(false);
+@@ -105,7 +106,7 @@ export function FeedbackDialog({ onClose, onSubmit }: FeedbackDialogProps) {
+   }
+ 
+   return (
+-    <WorkbenchDialog title="反馈问题" onClose={onClose} initialFocus={reasonField}>
++    <WorkbenchDialog title="反馈问题" onClose={() => { if (!saving) onClose(); }} initialFocus={reasonField}>
+       <form noValidate onSubmit={(event) => void submitFeedback(event)}>
+         <label htmlFor={reasonId} className="dialog-field">
+           <span>反馈原因</span>
+@@ -113,6 +114,7 @@ export function FeedbackDialog({ onClose, onSubmit }: FeedbackDialogProps) {
+             id={reasonId}
+             ref={reasonField}
+             value={reason}
++            readOnly={saving}
+             required
+             maxLength={2000}
+             rows={4}
+@@ -128,7 +130,7 @@ export function FeedbackDialog({ onClose, onSubmit }: FeedbackDialogProps) {
+         {showError && <p id={errorId} className="dialog-copy" role="alert">请输入反馈原因。</p>}
+         {saveFailed && <p className="dialog-copy" role="alert">反馈暂时无法提交。你的内容已保留，可以重试。</p>}
+         <div className="dialog-actions">
+-          <button type="button" className="button-secondary" onClick={onClose}>取消</button>
++          <button type="button" className="button-secondary" onClick={onClose} disabled={saving}>取消</button>
+           <button type="submit" className="button-primary" disabled={saving}>{saving ? "正在提交" : "提交反馈"}</button>
+         </div>
+       </form>
+diff --git a/frontend/src/useWorkbench.ts b/frontend/src/useWorkbench.ts
+index a71da0b90847f602b277cc5da1cd73c7c3ca10ec..a309b238c3953ce363b222c613e966d0e63d5c23 100644
+--- a/frontend/src/useWorkbench.ts
++++ b/frontend/src/useWorkbench.ts
+@@ -24,7 +24,7 @@ import {
+   uploadAttachment,
+   WorkbenchRequestError,
+ } from "./workbenchApi";
+-import type { AttachmentInfo, CitationReference, ConversationDetail, ConversationSummary, ModelCatalog, Run, RunAnswer } from "./workbenchApi";
++import type { AttachmentInfo, CitationReference, ConversationDetail, ConversationSummary, ModelCatalog, Run, RunAnswer, SavedFeedback } from "./workbenchApi";
+ 
+ export type DisplayAnswer = {
+   id?: string;
+@@ -46,6 +46,7 @@ export type DisplayExchange = {
+   uploadingFile?: string;
+   status: "running" | "completed" | "failed";
+   answer?: DisplayAnswer;
++  feedback?: SavedFeedback;
+   text?: string;
+   runId?: string;
+   trace?: Run["trace"];
+@@ -317,6 +318,10 @@ export function useWorkbench() {
+     setSelection({ kind, id });
+   }
+ 
++  function recordFeedback(conversationId: string, runId: string, feedback: SavedFeedback) {
++    setDetails((value) => updateRun(value, conversationId, runId, (run) => ({ ...run, feedback })));
++  }
++
+   function rememberModelPreference(id: string, preference: ConversationModelPreference) {
+     const updated = new Map(latestModelPreferences.current);
+     updated.set(id, preference);
+@@ -459,6 +464,7 @@ export function useWorkbench() {
+       attachment,
+       status: run.status,
+       answer: run.answer,
++      feedback: run.feedback,
+       text: run.text,
+       runId: run.id,
+       trace: run.trace,
+@@ -556,6 +562,7 @@ export function useWorkbench() {
+     resumeStream: () => setStreamAttempt((attempt) => attempt + 1),
+     newConversation,
+     selectConversation,
++    recordFeedback,
+     sendQuestion,
+     retryExchange,
+     resendExchange,
+diff --git a/frontend/src/workbenchApi.ts b/frontend/src/workbenchApi.ts
+index ccf53d5be17d4745abf35bf1cbe4f35a0bb4a08a..f894b882cff7528d7f048fb15835471b59041514 100644
+--- a/frontend/src/workbenchApi.ts
++++ b/frontend/src/workbenchApi.ts
+@@ -55,6 +55,7 @@ export function mergeRunTrace(previous: RunTraceStep[] = [], incoming: unknown):
+ }
+ 
+ export type UsedMemory = { id: string; text: string; kind: "preference" | "fact"; scope: string };
++export type SavedFeedback = { feedbackId: string; reason: string };
+ 
+ export type RunAnswer = {
+   id: string;
+@@ -84,6 +85,7 @@ export type Run = {
+   modelId?: string;
+   trace?: RunTraceStep[];
+   answer?: RunAnswer;
++  feedback?: SavedFeedback;
+   error?: { code: string; message: string };
+ };
+ 

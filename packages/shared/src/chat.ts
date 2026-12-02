@@ -71,6 +71,12 @@ export interface RunAnswer {
 
 export type RunStatus = 'running' | 'completed' | 'failed'
 
+/** 员工对某条回答保存的反馈，随运行快照回读；无反馈时字段省略。 */
+export interface RunFeedback {
+  feedbackId: string
+  reason: string
+}
+
 export interface RunSnapshot {
   id: string
   conversationId: string
@@ -82,6 +88,7 @@ export interface RunSnapshot {
   trace: RunTraceStep[]
   answer?: RunAnswer
   error?: ApiError
+  feedback?: RunFeedback
 }
 
 export type RunSseEvent =

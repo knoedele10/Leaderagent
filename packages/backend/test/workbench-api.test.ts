@@ -199,16 +199,71 @@ test('Workbench HTTP + SSE end-to-end: ask run, named SSE events, citation 403/2
     })
     assert.equal(missingCite.status, 404)
 
-    // 7. Submit feedback
+    // 7. Saved feedback readback: backward compatible when absent
     const answerId = terminal.payload.answer.id
+    const runId = sendBody.runId
+    const readRunDetail = async (cookie: string) =>
+      (await (
+        await fetch(`${srv.baseUrl}/api/runs/${encodeURIComponent(runId)}`, { headers: { Cookie: cookie } })
+      ).json()) as RunSnapshot
+    const beforeFb = await readRunDetail(empCookie)
+    assert.equal('feedback' in beforeFb, false)
+
+    // create
+    const originalReason = '本周刚调整过优先级，需领导再看一眼'
     const fbRes = await fetch(`${srv.baseUrl}/api/answers/${encodeURIComponent(answerId)}/feedback`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: empCookie },
-      body: JSON.stringify({ reason: '本周刚调整过优先级，需领导再看一眼' }),
+      body: JSON.stringify({ reason: originalReason }),
     })
     assert.equal(fbRes.status, 200)
     const fbBody = (await fbRes.json()) as SubmitFeedbackResponse
     assert.ok(fbBody.feedbackId)
+
+    // readback from run detail and from conversation history (owner-scoped)
+    assert.deepEqual((await readRunDetail(empCookie)).feedback, {
+      feedbackId: fbBody.feedbackId,
+      reason: originalReason,
+    })
+    const detailWithFb = (await (
+      await fetch(`${srv.baseUrl}/api/conversations/conv-emp-01`, { headers: { Cookie: empCookie } })
+    ).json()) as ConversationDetail
+    assert.deepEqual(detailWithFb.turns[1]?.run?.feedback, {
+      feedbackId: fbBody.feedbackId,
+      reason: originalReason,
+    })
+
+    // update reason: POST API unchanged, feedbackId stays stable
+    const updatedReason = '复核后确认排期需要调整，请领导关注'
+    const fbUpdateRes = await fetch(`${srv.baseUrl}/api/answers/${encodeURIComponent(answerId)}/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: empCookie },
+      body: JSON.stringify({ reason: updatedReason }),
+    })
+    assert.equal(fbUpdateRes.status, 200)
+    const fbUpdateBody = (await fbUpdateRes.json()) as SubmitFeedbackResponse
+    assert.equal(fbUpdateBody.feedbackId, fbBody.feedbackId)
+    assert.deepEqual((await readRunDetail(empCookie)).feedback, {
+      feedbackId: fbBody.feedbackId,
+      reason: updatedReason,
+    })
+
+    // account isolation: another account cannot read or overwrite the owner's feedback
+    const leaderRunRes = await fetch(`${srv.baseUrl}/api/runs/${encodeURIComponent(runId)}`, {
+      headers: { Cookie: leaderCookie },
+    })
+    assert.equal(leaderRunRes.status, 404)
+    const leaderFbRes = await fetch(`${srv.baseUrl}/api/answers/${encodeURIComponent(answerId)}/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: leaderCookie },
+      body: JSON.stringify({ reason: '越权篡改反馈' }),
+    })
+    assert.equal(leaderFbRes.status, 404)
+    assert.equal(srv.app.store.getFeedbackForAnswer(answerId, 'account-not-owner'), null)
+    assert.deepEqual((await readRunDetail(empCookie)).feedback, {
+      feedbackId: fbBody.feedbackId,
+      reason: updatedReason,
+    })
   } finally {
     await srv.close()
   }

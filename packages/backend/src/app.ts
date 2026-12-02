@@ -185,6 +185,7 @@ function projectRunSnapshotForViewer(snapshot: RunSnapshot, role: UserRole): Run
     trace: [],
     ...(projectedAnswer ? { answer: projectedAnswer } : {}),
     ...(snapshot.error ? { error: snapshot.error } : {}),
+    ...(snapshot.feedback ? { feedback: snapshot.feedback } : {}),
   }
   return projected
 }

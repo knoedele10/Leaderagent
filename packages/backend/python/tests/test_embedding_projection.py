@@ -10,7 +10,9 @@ from analysis_agent.brain_writer import write_brain_artifacts
 from analysis_agent.embedding_projection import reconcile_embeddings
 from analysis_agent.graph_builder import build_knowledge_graph
 from analysis_agent.models import BrainCard, CardTags
-from analysis_agent.semantic_index import load_embeddings, save_embeddings
+from analysis_agent.semantic_index import (
+    build_card_embedding_text, build_card_embeddings, load_embeddings, save_embeddings,
+)
 
 
 def card(cid, visibility="public"):
@@ -49,3 +51,14 @@ class EmbeddingProjectionTests(unittest.TestCase):
             client.embed_texts.return_value = []
             reconcile_embeddings(root, [keep, add], "auto", client)
             self.assertEqual(load_embeddings(root), ({"keep": [1.0, 0.0], "add": [0.0, 1.0]}, "bge-m3"))
+
+    def test_caps_long_card_text_and_falls_back_from_batch_overflow(self):
+        long_card = replace(card("long-1"), response="超长聊天摘录。" * 1500)
+        second = card("long-2")
+        self.assertLessEqual(len(build_card_embedding_text(long_card)), 1800)
+        client = Mock(model_id="bge-m3")
+        client.embed_texts.side_effect = [[], [[1.0, 0.0]], [[0.0, 1.0]]]
+        vectors, status = build_card_embeddings([long_card, second], client, "auto")
+        self.assertEqual(status, "ollama:bge-m3")
+        self.assertEqual(set(vectors.keys()), {"long-1", "long-2"})
+        self.assertEqual(client.embed_texts.call_count, 3)

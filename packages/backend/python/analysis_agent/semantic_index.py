@@ -31,15 +31,15 @@ def cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
 def build_card_embedding_text(card: BrainCard) -> str:
     parts = [
         f"[{card.card_type}] {card.title}",
-        card.statement,
-        card.cue,
-        card.response,
+        card.statement[:600],
+        card.cue[:240],
+        card.response[:1200],
         " ".join(card.tags.archetypes),
         " ".join(card.tags.topics),
         " ".join(card.tags.scenes),
-        card.boundary_note,
+        card.boundary_note[:240],
     ]
-    return "\n".join(p for p in parts if p.strip())
+    return "\n".join(p for p in parts if p.strip())[:1800]
 
 
 @dataclass
@@ -59,8 +59,8 @@ class OllamaEmbedClient:
         api_key = env.get("WORKBENCH_MODEL_API_KEY", "")
         return cls(base_url=base_url, model_id=model_id, api_key=api_key)
 
-    def embed_texts(self, texts: list[str], timeout: float = 20.0) -> list[list[float]]:
-        clean = [t.strip() for t in texts]
+    def embed_texts(self, texts: list[str], timeout: float = 30.0) -> list[list[float]]:
+        clean = [t.strip()[:2000] for t in texts]
         if not clean or any(not t for t in clean):
             return []
         root = self.base_url.removesuffix("/chat/completions").rstrip("/")
@@ -102,13 +102,18 @@ def build_card_embeddings(
         return {}, "disabled"
     texts = [build_card_embedding_text(c) for c in cards]
     vectors: dict[str, list[float]] = {}
-    batch_size = 12
+    batch_size = 6
     for start in range(0, len(cards), batch_size):
         batch_cards = cards[start : start + batch_size]
         batch_texts = texts[start : start + batch_size]
         embs = embed_client.embed_texts(batch_texts)
         if len(embs) != len(batch_cards):
-            return {}, "offline"
+            embs = []
+            for txt in batch_texts:
+                one = embed_client.embed_texts([txt[:1200]])
+                if len(one) != 1:
+                    return {}, "offline"
+                embs.append(one[0])
         for card, vec in zip(batch_cards, embs):
             vectors[card.id] = vec
     return vectors, f"ollama:{embed_client.model_id}"

@@ -39,6 +39,8 @@ export interface BrainQuery {
   missing_conditions?: string[]
   detected_risks: RiskFlag[]
   query_risks?: RiskFlag[]
+  matched_archetypes?: string[]
+  used_semantic_index?: boolean
   guardrail_alerts: Array<{ edge_type: string; source: string; target: string }>
   provisional_references: Array<{ card_id: string; statement: string; confidence: 'low'; citeable: false;
     visibility?: 'public' | 'private' }>
@@ -65,6 +67,7 @@ export interface BrainReceipt {
 export interface BrainArtifacts { version: string; prompt: string; skills: string[] }
 export interface BrainBridge {
   enabled: boolean
+  readonly brainDir?: string
   close?(): void
   query(input: { query: string; viewerRole: BrainRole; conditions?: Record<string, string>; signal?: AbortSignal }):
     Promise<BrainReply<BrainQuery>>

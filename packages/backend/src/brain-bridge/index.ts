@@ -44,6 +44,7 @@ export function createBrainBridge(options: {
     enabled ? send({ ...body, brain_dir: brainDir }, signal) : Promise.resolve(disabled)
   return {
     enabled,
+    brainDir,
     close: () => refresh?.close(),
     async query({ query, viewerRole, conditions, signal }) {
       const res = await call({ action: 'query', query, viewer_role: viewerRole, conditions }, signal)
@@ -55,6 +56,8 @@ export function createBrainBridge(options: {
         matched_skills: v.matched_skills.filter(card => card.tags.visibility === 'public'),
         private_cards: viewerRole === 'leader' ? v.private_cards : [],
         provisional_references: v.provisional_references.filter(ref => ref.visibility === 'public' || viewerRole === 'leader'),
+        ...(isStringArray(v.matched_archetypes) ? { matched_archetypes: v.matched_archetypes } : {}),
+        used_semantic_index: Boolean(v.used_semantic_index),
       } }
     },
     artifacts: (role, skillIds) => enabled ? load(role, skillIds) : Promise.resolve(disabled),

@@ -60,6 +60,7 @@ export async function readMaterial(req: IncomingMessage): Promise<Record<string,
     if (file.size > MAX_MATERIAL_BYTES) return invalid('素材不能超过 1 MiB。')
     const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
     return { name: form.get('name') ?? file.name, kind: form.get('kind') ?? 'other',
+      deferSync: form.get('deferSync') === 'true',
       sourceId: form.get('sourceId') ?? undefined, leaderId: form.get('leaderId') ?? undefined, content }
   } catch (error) {
     if (error instanceof OpsError) throw error

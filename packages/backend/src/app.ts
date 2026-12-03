@@ -17,6 +17,7 @@ import { applyCorsHeaders, HttpRouteError, readJsonBody, sendApiError, sendJson 
 import { conversationRoutes } from './routes/conversation-routes.js'
 import { handleKnowledgeRoutes, MemoryReviewError } from './routes/knowledge-routes.js'
 import { runRoutes } from './routes/run-routes.js'
+import { handleUiRoutes } from './ui/ui-routes.js'
 
 export interface WorkbenchAppOptions {
   dbPath?: string
@@ -59,7 +60,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     auth.seedDefaultAccounts()
   }
 
-  const useLiveKnowledge = !options.knowledge && (
+  const useLiveKnowledge = !options.knowledge && options.knowledgeMode !== 'mock' && (
     options.knowledgeMode === 'service'
     || options.knowledgeDbPath !== undefined
     || (dbPath !== ':memory:' && process.env.WORKBENCH_KNOWLEDGE_MODE !== 'mock')
@@ -111,16 +112,16 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
   }
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    applyCorsHeaders(req, res)
     const method = (req.method ?? 'GET').toUpperCase()
+    const parsedUrl = new URL(req.url ?? '/', 'http://localhost')
+    const pathname = parsedUrl.pathname
+    if (handleUiRoutes(method, pathname, res)) return
+    applyCorsHeaders(req, res)
     if (method === 'OPTIONS') {
       res.writeHead(204)
       res.end()
       return
     }
-
-    const parsedUrl = new URL(req.url ?? '/', 'http://localhost')
-    const pathname = parsedUrl.pathname
 
     // Liveness remains available even when the approved knowledge is not ready.
     if (method === 'GET' && pathname === '/api/health') {

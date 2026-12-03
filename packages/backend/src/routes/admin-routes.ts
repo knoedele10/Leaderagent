@@ -6,6 +6,8 @@ import { MAX_MATERIAL_BYTES, type BrainBridge, type BrainMaterialKind } from '..
 import type { KnowledgeSyncOutcome, LiveKnowledgeRuntime } from '../knowledge-adapter/live-knowledge.js'
 import type { WorkbenchStore } from '../store/index.js'
 import type { StoredMaterial, OpsStore } from '../store/ops-store.js'
+import { createAdminBrainRoutes } from './admin-brain.js'
+import { ingestSmartMaterial, SMART_KINDS } from './admin-distill.js'
 import { boundedText, conflict, invalid, missing, offline, readMaterial, readOpsJson, segment, sendOps } from './ops-http.js'
 
 const mapping = { policy: 'document', meeting: 'interview', chat_log: 'chat_log', other: 'document' } as const
@@ -25,6 +27,7 @@ export function createAdminRoutes({
   store: WorkbenchStore; ops: OpsStore; brain: BrainBridge
   liveKnowledge?: LiveKnowledgeRuntime; syncKnowledge?: () => Promise<KnowledgeSyncOutcome>
 }) {
+  const handleBrain = createAdminBrainRoutes({ store, brain, liveKnowledge })
   async function process(record: StoredMaterial, text?: string) {
     if (!ops.claimMaterial(record.id)) return conflict('素材正在处理或已处理。')
     try {
@@ -54,6 +57,7 @@ export function createAdminRoutes({
   return async (req: IncomingMessage, res: ServerResponse, url: URL, actor: AuthUser): Promise<void> => {
     const path = url.pathname
     const method = req.method
+    if (await handleBrain(req, res, path, actor)) return
     if (method === 'GET' && path === '/api/admin/users') {
       const q = (url.searchParams.get('q') ?? '').toLowerCase()
       const role = url.searchParams.get('role')
@@ -91,9 +95,16 @@ export function createAdminRoutes({
       const name = boundedText(body.name, 128, true).split(/[/\\]/).at(-1)!
       if (!name || /[\u0000-\u001f]/.test(name)) return invalid('素材名称无效。')
       const kind = body.kind
-      if (typeof kind !== 'string' || !Object.hasOwn(mapping, kind)) return invalid('素材类型无效。')
       const sourceId = boundedText(body.sourceId, 100)
       if (sourceId && !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(sourceId)) return invalid('来源 ID 不是有效标识。')
+      if (typeof kind === 'string' && SMART_KINDS.has(kind)) {
+        const result = await ingestSmartMaterial({
+          ops, brain, liveKnowledge, syncKnowledge, actor, name, requestedKind: kind,
+          text, sourceId, deferSync: body.deferSync === true,
+        })
+        return sendOps(res, 201, result)
+      }
+      if (typeof kind !== 'string' || !Object.hasOwn(mapping, kind)) return invalid('素材类型无效。')
       if (!Array.isArray(body.entries) && liveKnowledge && liveKnowledge.dbPath !== ':memory:'
         && liveKnowledge.hasKnowledgeFrontmatter(text)) {
         let imported
@@ -106,7 +117,7 @@ export function createAdminRoutes({
           const id = `mat_${randomUUID()}`
           ops.addMaterial({ id, kind, name, sourceId: sourceId || `${imported.documentId}@${imported.version}`, actor: actor.id })
           ops.claimMaterial(id)
-          const outcome = syncKnowledge ? await syncKnowledge() : 'unchanged'
+          const outcome = body.deferSync === true || !syncKnowledge ? 'unchanged' : await syncKnowledge()
           if (outcome === 'failed') {
             ops.finishMaterial(id, null, '已写入正式知识库，但分析大脑同步失败，请稍后重试。')
           } else {

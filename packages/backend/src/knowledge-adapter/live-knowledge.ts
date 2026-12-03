@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KnowledgeService, KnowledgeStore, openDatabase } from '@leader/knowledge'
@@ -21,6 +22,7 @@ export type KnowledgeSyncOutcome = 'synced' | 'unchanged' | 'failed'
 
 export interface LiveKnowledgeRuntime {
   dbPath: string
+  db: DatabaseSync
   service: KnowledgeService
   store: KnowledgeStore
   port: KnowledgePort
@@ -82,6 +84,7 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
 
   return {
     dbPath,
+    db,
     service,
     store,
     port,

@@ -98,11 +98,14 @@ export async function answerWithBrain(input: {
   const caseMissing = caseEvidence?.status === 'missing_conditions' ? caseEvidence.missingConditions : []
   const missing = [...new Set([...(knowledge.missingConditions ?? []).filter(key => !allowAnalogy || !scopedMissing.includes(key)),
     ...brain.missing_conditions ?? [], ...(!allowAnalogy ? scopedMissing : []), ...(!policy ? caseMissing : [])])]
-  const provisional = !policy && !highRisk && !understanding.isUnderspecified && !missing.length
+  const hasBrainEvidence = directCitations.length > 0 || allowAnalogy
+    || brain.provisional_references.some(ref => ref.visibility === 'public')
+  const underspecified = understanding.isUnderspecified && !hasBrainEvidence
+  const provisional = !policy && !highRisk && !underspecified && !missing.length
     && !directCitations.length && !allowAnalogy
     ? [...new Set(brain.provisional_references.filter(ref => ref.visibility === 'public')
       .map(ref => analogicalLine(ref.statement)).filter(Boolean))].slice(0, 2) : []
-  const needClarify = !conflict && (missing.length > 0 || understanding.isUnderspecified
+  const needClarify = !conflict && (missing.length > 0 || underspecified
     || (!policy && !highRisk && !directCitations.length && !allowAnalogy && !provisional.length))
   const clarifying = needClarify && rounds < MAX_BRAIN_CLARIFY_ROUNDS
   const answer: RunAnswer = { id: `ans_${randomUUID()}`, conclusion: '', steps: [], confidence: 'low',

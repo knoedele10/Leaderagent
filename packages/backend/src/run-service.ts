@@ -30,13 +30,15 @@ function isAbortError(error: unknown): boolean {
 export class RunService {
   private readonly active = new Map<string, ActiveRunEntry>()
   private readonly runTimeoutMs: number
+  private readonly knowledgeMode: 'mock' | 'service'
 
   constructor(
     private readonly store: WorkbenchStore,
     private readonly agent: AgentRuntime,
-    options?: { runTimeoutMs?: number },
+    options?: { runTimeoutMs?: number; knowledgeMode?: 'mock' | 'service' },
   ) {
     this.runTimeoutMs = options?.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS
+    this.knowledgeMode = options?.knowledgeMode ?? 'mock'
   }
 
   startRun(input: StartRunJobInput): void {
@@ -75,10 +77,16 @@ export class RunService {
           historyTurns,
           previousConditions: convState.knownConditions,
           previousClarifyRounds: convState.clarifyRounds,
+          answerStyle: this.store.getAnswerStyle(input.viewer.userId),
           ...(input.modelId ? { modelId: input.modelId } : {}),
           signal: abortController.signal,
-          onTrace: (phase) => {
-            const step = this.store.appendRunTrace(input.runId, phase)
+          onTrace: (phase, knowledge) => {
+            const step = this.store.appendRunTrace(
+              input.runId,
+              phase,
+              undefined,
+              knowledge ? { ...knowledge, mode: this.knowledgeMode } : undefined,
+            )
             this.broadcast(entry, {
               type: 'trace',
               payload: {

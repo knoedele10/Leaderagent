@@ -54,7 +54,9 @@ test('ChatAgent T07: missing campus/format triggers clarifications up to 5 round
   assert.equal(turn1.nextClarifyRounds, 1)
   assert.ok((turn1.answer.clarifications?.length ?? 0) >= 2)
   assert.ok(turn1.answer.steps.length >= 1)
-  assert.equal(turn1.answer.confidence, 'medium')
+  assert.equal(turn1.answer.confidence, 'low')
+  assert.equal(turn1.answer.kind, 'needs_more_info')
+  assert.deepEqual(turn1.answer.citations, [])
 
   // Rounds 3 & 5 (previousClarifyRounds = 2 / 4) still continue clarifying before hitting the 5-round limit
   const turnRound3 = await agent.run({

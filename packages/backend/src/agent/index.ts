@@ -1,7 +1,8 @@
-import type { ConversationMode, RunAnswer, TracePhase, TurnRole } from '@leader/shared'
+import type { ConversationMode, KnowledgeDecisionTrace, RunAnswer, TracePhase, TurnRole } from '@leader/shared'
 import type { BrainBridge } from '../brain-bridge/index.js'
 import type { KnowledgeConditions, KnowledgePort, ViewerContext } from '../knowledge-adapter/port.js'
 import { executeAskPipeline } from './ask-pipeline.js'
+import type { BusinessRecordPort } from './business-records.js'
 import { createModelGateway, type ModelGateway } from './model-gateway.js'
 
 export {
@@ -18,11 +19,13 @@ export {
   type ModelGatewayConfig,
   type TextStreamParams,
 } from './model-gateway.js'
+export type { BusinessRecord, BusinessRecordInquiry, BusinessRecordLookupResult, BusinessRecordPort } from './business-records.js'
 export { analyzeTurn, type RealtimeQueryKind, type TurnIntent, type UnderstandResult } from './understand.js'
 
 /** Agent 编排层运行时：第一批完整支撑 ask（员工提问）主链路，interview 深聊将在第二批接入。 */
 export interface AgentRuntimeDeps {
   knowledge: KnowledgePort
+  businessRecords?: BusinessRecordPort
   gateway?: ModelGateway
   brain?: BrainBridge
 }
@@ -35,8 +38,9 @@ export interface AgentRunRequest {
   previousConditions?: KnowledgeConditions
   previousClarifyRounds?: number
   modelId?: string
+  answerStyle?: 'brief' | 'steps'
   signal?: AbortSignal
-  onTrace: (phase: TracePhase) => void | Promise<void>
+  onTrace: (phase: TracePhase, knowledge?: KnowledgeDecisionTrace) => void | Promise<void>
   onDelta: (chunk: string) => void | Promise<void>
 }
 
@@ -72,8 +76,10 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntime {
           ? { previousClarifyRounds: request.previousClarifyRounds }
           : {}),
         ...(request.modelId ? { modelId: request.modelId } : {}),
+        ...(request.answerStyle ? { answerStyle: request.answerStyle } : {}),
         knowledge: deps.knowledge,
-        brain: deps.brain,
+        ...(deps.businessRecords ? { businessRecords: deps.businessRecords } : {}),
+        ...(deps.brain ? { brain: deps.brain } : {}),
         gateway,
         ...(request.signal ? { signal: request.signal } : {}),
         onTrace: request.onTrace,

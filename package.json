@@ -16,6 +16,10 @@
     "test": "npm run build:deps && npm run test --workspaces --if-present",
     "knowledge:init": "npm run knowledge:init -w @leader/knowledge",
     "knowledge:import": "npm run knowledge:import -w @leader/knowledge --",
+    "knowledge:publish": "npm run knowledge:publish -w @leader/knowledge --",
+    "knowledge:restore": "npm run knowledge:restore -w @leader/knowledge --",
+    "knowledge:withdraw": "npm run knowledge:withdraw -w @leader/knowledge --",
+    "knowledge:rules": "npm run knowledge:rules -w @leader/knowledge --",
     "knowledge:search": "npm run knowledge:search -w @leader/knowledge --",
     "knowledge:pilot-check": "npm run knowledge:pilot-check -w @leader/knowledge --"
   },

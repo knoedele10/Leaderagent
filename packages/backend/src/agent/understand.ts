@@ -1,14 +1,15 @@
 import type { RiskFlag } from '@leader/shared'
 import type { KnowledgeConditions, KnowledgePurpose } from '../knowledge-adapter/port.js'
 
-export type TurnIntent = 'social' | 'realtime_record' | 'policy' | 'case' | 'mixed'
-
-export type RealtimeQueryKind = 'schedule_slots' | 'payment_order'
+export type TurnIntent = 'social' | 'realtime_record' | KnowledgePurpose
+export type RealtimeQueryKind = 'schedule_slots' | 'payment_order' | 'refund_status'
 
 export interface UnderstandResult {
   intent: TurnIntent
   purpose: KnowledgePurpose
   requiresOfficialPolicy: boolean
+  scenario?: string
+  task?: string
   realtimeKind?: RealtimeQueryKind
   topicReset: boolean
   isUnderspecified: boolean
@@ -21,62 +22,113 @@ const KNOWN_CAMPUS_PATTERNS: Array<{ pattern: RegExp; canonical: string }> = [
   { pattern: /(上海)?浦东(校区|教学点)?/, canonical: '上海浦东校区' },
   { pattern: /(北京)?海淀(校区|教学点)?/, canonical: '北京海淀校区' },
   { pattern: /(杭州)?滨江(校区|教学点)?/, canonical: '杭州滨江校区' },
+  { pattern: /(广州)?天河(校区|教学点)?/, canonical: '广州天河校区' },
 ]
 
-const BUSINESS_KEYWORD_PATTERN =
-  /试听|约课|预约|改期|初审|复核|审核|交接|换班|请假|报名|退费|退课|合同|赠课|送课|优惠|折扣|特批|减免|名额|空位|余量|排课|付款|转账|订单|缴费|截图|客户|交付|优先级|资源|延期|人事|招聘|辞退/
+const SCENARIOS: Array<{ id: string; pattern: RegExp }> = [
+  { id: 'refund', pattern: /退款|退费|退课|(?:(?:剩下|剩余|剩的|没上完).{0,8}(?:钱|费用).{0,6}(?:退|拿回来))/ },
+  { id: 'invoice', pattern: /发票|开票|收据|票据|单位报销|公对公报销/ },
+  { id: 'agreement', pattern: /电子协议|合同|签约|签署协议/ },
+  { id: 'transfer', pattern: /转课|换班|调班|退补差|转班/ },
+  { id: 'trial', pattern: /试听|体验课|体验一节|(?:先|想).{0,5}(?:试一节|感受一下课堂)/ },
+  { id: 'payment', pattern: /付款|转账|支付|缴费|收款|入账|到账|订单状态/ },
+  { id: 'enrollment', pattern: /报名|入班|办理入学|咨询审核|注册学员/ },
+  { id: 'referral', pattern: /转介绍|朋友圈|私域/ },
+  { id: 'handover', pattern: /交接|晨读移交|换老师.*移交|换.{0,3}班主任|转岗|换岗|接手|接班/ },
+  { id: 'teaching_supervision', pattern: /督导|巡班|红线|黄线|教师考核|老师.{0,3}迟到/ },
+  { id: 'training', pattern: /新人培养|新人自学|导师陪练|新员工.{0,6}(?:培训|入职)/ },
+  { id: 'inventory', pattern: /仓库|库房|教具|物资|盘点/ },
+  { id: 'family_communication', pattern: /家长沟通|家长建联|沟通话术|异议处理/ },
+  { id: 'course_service', pattern: /班型|课程体系|开班服务|有哪些课程|多少课时|课程报价|口语考核/ },
+]
 
-const SPECIFIC_TOPIC_PATTERN =
-  /试听|初审|复核|改期|交接|换班|换.{0,3}班主任|转班|转岗|换岗|接手|接班|报名|签约|退费|课程包|赠课|送课|优惠|折扣|交付|排期|探索|嫌慢/
-
-const VAGUE_REQUEST_PATTERN =
-  /怎么办|怎么弄|怎么处理|怎么回|怎么说|咋办|咋回|能批吗|能答应吗|可以吗|行不行|不满意|生气|投诉|反悔|出事|卡住|救命/
-
-const POLICY_KEYWORD_PATTERN =
-  /规范|制度|流程|怎么约|怎么弄|怎么处理|怎么办理|规则|要求|前置|核对|交接|改期|审核|初审|复核|报名|退费|交付|优先级|资源|延期|准备什么/
-
+const POLICY_QUESTION = /规范|制度|流程|怎么约|怎么办理|规则|标准|要求|前置|怎么归档|如何归档|保存归档|怎么保存|如何保存|要交什么|需要.{0,8}(?:材料|资料|凭证)|准备.{0,6}(?:材料|资料|凭证)|提交.{0,6}(?:材料|资料|凭证)|材料清单|怎么(?:处理|计算|核算)|如何(?:处理|计算|核算)|能退多少|扣多少|怎么(?:开发票|开票)|提前多久/
 const OFFICIAL_POLICY_PATTERN = /制度|规定|规章|章程|规程|条文|条款|书面依据|报销标准|正式.{0,4}(?:流程|规则|规范)|第\s*[一二三四五六七八九十百\d]+\s*条/
+const CASE_QUESTION = /话术|怎么回|怎么跟.*说|怎么回复|如何回复|怎么安抚|案例|先例|回复模板|写.{0,4}(?:回复|草稿)|拟.{0,4}(?:回复|草稿)/
+const FACT_QUESTION = /有哪些课程|都有哪些班型|课程体系|开班服务|(?:有哪些|列出|包括什么|登记哪些).{0,8}(?:内容|字段|项目|服务)|包含什么|(?:字段|内容|信息).{0,6}(?:有哪些|是什么|有什么)|教具借还登记[？?。]*$|首课家长建联[？?。]*$|督导数据登记字段[？?。]*$/
+const LEGACY_POLICY_TOPIC = /核对|交接|改期|审核|初审|复核|报名|退费|交付|优先级|资源|延期|赠课|送课|优惠|折扣|特批/
+const VAGUE_REQUEST = /怎么办|怎么弄|怎么回|怎么说|咋办|咋回|能批吗|能答应吗|可以吗|行不行|不满意|生气|投诉|反悔|出事|卡住|救命/
+const GREETING = /^(你好|您好|嗨|哈喽|在吗|有人吗|早上好|下午好|晚上好|谢谢|感谢|明白|好的|收到|你是谁)[！!。,.，\s]*$/i
+const TOPIC_RESET = /换个问题|换个话题|另一个(?:家长|学员|订单|校区)|另一笔|另外(?:问|想问)(?:一[个下]|件)?|顺便再问一个别的|先不聊这个/
+const CONDITION_LABEL = /^(?:课程类型|课程类别|班型|学员类型|学员范围|学员类别)[：:]\s*[^，。？?,\s]{1,24}[。]?$/
 
-const CASE_KEYWORD_PATTERN = /家长|嫌|催|安抚|话术|怎么回|怎么跟.*说|怎么回复|案例|先例|赠课|送课|优惠|折扣|不满意|投诉/
+function detectScenario(prompt: string): string | undefined {
+  if (CONDITION_LABEL.test(prompt)) return undefined
+  return SCENARIOS.find(({ pattern }) => pattern.test(prompt))?.id
+}
 
 export function isTopicReset(prompt: string): boolean {
-  return /换个问题|另外问个事|顺便再问一个别的|先不聊这个/.test(prompt)
+  return TOPIC_RESET.test(prompt)
 }
 
 function detectFormat(prompt: string): 'online' | 'offline' | undefined {
-  if (/改成?线上|换成?线上|走线上|线上试听|网课|直播/.test(prompt)) {
-    return 'online'
-  }
-  if (/改成?线下|换成?线下|走线下|线下试听|到店|到校区|面授/.test(prompt)) {
-    return 'offline'
+  if (!/线上(?:还是|或者|或)线下|线下(?:还是|或者|或)线上/.test(prompt)) {
+    if (/线上|网课|直播/.test(prompt) && !/线下|到店|面授/.test(prompt)) return 'online'
+    if (/线下|到店|面授/.test(prompt) && !/线上|网课|直播/.test(prompt)) return 'offline'
   }
   return undefined
 }
 
 function detectCampus(prompt: string): string | undefined {
-  for (const item of KNOWN_CAMPUS_PATTERNS) {
-    if (item.pattern.test(prompt)) {
-      return item.canonical
-    }
+  if (/哪个校区|哪一个校区|贵校区|不同校区|各个校区|其他校区/.test(prompt) && !KNOWN_CAMPUS_PATTERNS.some(({ pattern }) => pattern.test(prompt))) {
+    return undefined
   }
-  const genericCampus = prompt.match(/([\u4e00-\u9fa5]{2,6}校区)/)
-  return genericCampus?.[1]
+  const known = KNOWN_CAMPUS_PATTERNS.filter(({ pattern }) => pattern.test(prompt))
+  if (known.length === 1) return known[0]?.canonical
+  if (known.length > 1) return undefined
+  return prompt.match(/(?:校区[：:]|(?:^|[，,。\s])(?:在|是|按|改成|换成)?)([\u4e00-\u9fa5]{2,6}校区)(?=$|[，,。？?\s的]|线下|线上)/)?.[1]
 }
 
-function detectRealtimeKind(prompt: string): RealtimeQueryKind | undefined {
-  if (
-    /(付款|转账|支付|缴费|收款).*(截图|成功|到账|查一下|核对|确认)|(截图).*(报名|到账|成功|确认)|(订单状态|缴费记录|是否到账|有没有报名成功)/.test(
-      prompt,
-    )
-  ) {
-    return 'payment_order'
+function detectRefundStage(prompt: string): 'before_start' | 'after_start' | undefined {
+  if (/是否(?:已经)?开课|有没有开课|已开课.*未开课|开课前后|是否上过/.test(prompt)) return undefined
+  if (/未(?:曾|开始)?开课|还没(?:有)?(?:正式)?(?:开课|上课|上过课)|开课前|没开始上课/.test(prompt)) return 'before_start'
+  if (/已(?:经)?(?:正式)?(?:开课|上课|上过)|开课后|上了.{0,5}(?:节|次)|开过课/.test(prompt)) return 'after_start'
+  return undefined
+}
+
+function detectRefundTask(prompt: string): 'materials' | 'amount' | undefined {
+  const materials = /材料|资料|清单|凭证|要交什么/.test(prompt)
+  const amount = /金额|能退多少|可以退多少|退多少钱|剩下的钱|剩余的钱|退多少|退费比例|怎么算|怎么核算|扣费|扣多少|全额/.test(prompt)
+  if (materials && !amount) return 'materials'
+  if (amount && !materials) return 'amount'
+  return undefined
+}
+
+function explicitValue(prompt: string, label: RegExp): string | undefined {
+  return label.exec(prompt)?.[1]?.trim()
+}
+
+export function isSameTaskFollowUp(prompt: string, previous: KnowledgeConditions | undefined): boolean {
+  if ((!previous?.activeQuestion && !previous?.pendingQuestion) || isTopicReset(prompt) || GREETING.test(prompt)) return false
+  const previousScenario = previous.scenario
+  const explicitScenario = detectScenario(prompt)
+  if (previousScenario && explicitScenario && previousScenario !== explicitScenario) return false
+
+  if (/^(?:那(?:么|如果|现在|改成|换成|这笔|线上|线下|已经|还没|能退|金额|材料)|如果|还是|就是|补充|同一个|这笔|该学员|这个学员|这位学员|这次(?:是|在|走)|为什么|(?:退款单|订单|场次)(?:号|编号))/.test(prompt)) {
+    return true
+  }
+  if (prompt.length <= 30 && /^(?:是|在|改成|换成|已经|还没|尚未|已开课|未开课|线上|线下|课程(?:类型|类别)|班型|学员(?:类型|范围|类别))/.test(prompt)) {
+    return true
+  }
+  if (previous.pendingQuestion) {
+    if (!explicitScenario || explicitScenario === previousScenario) return true
+    return !previousScenario && /^(?:家长|客户)是因为/.test(prompt)
+  }
+  return false
+}
+
+function detectRealtimeKind(prompt: string, scenario: string | undefined): RealtimeQueryKind | undefined {
+  if (scenario === 'refund' && /进度|到哪(?:一步|儿|里|了)|办到|处理到|(?:到账|打款|退回|通过|退款成功)(?:了[吗么]?|了吗|没|没有|了没有)|退了[吗么没][？?。]?$|(?:查|看|核对).{0,6}(?:状态|进度)|还有多久(?:能|会)到账/.test(prompt)) {
+    return 'refund_status'
+  }
+  if (/(?:周末|周六|周日|今天|明天|这周|本周|下周|今晚|周[一二三四五六日天]).*(?:名额|余量|空位|空档|还能约|还能塞|满没满|满了吗|排课)|还有几个名额|排期空档|老师档期|教室余量|场次.{0,30}(?:还有|空位|名额|余量)/.test(prompt)) {
+    return 'schedule_slots'
   }
   if (
-    /(周末|周六|周日|今天|明天|这周|本周|下周|今晚|周[一二三四五六日天]).*(名额|余量|空位|空档|还能约|满没满|满了吗|排课)|(还有几个名额|排期空档|老师档期|教室余量)/.test(
-      prompt,
-    )
+    !/归档|怎么保存|如何保存|保留多久|存到哪里/.test(prompt) &&
+    /(?:付款|转账|支付|缴费|收款|打过去).{0,28}(?:成功|到账|查一下|核对状态|确认下|确认这单|现在能.{0,7}(?:排|入班))|截图.{0,28}(?:这单|是否到账|已到账|到账了吗|报名成功)|订单.{0,28}(?:状态|到账|支付成功|付款成功|付了吗)|缴费记录|是否到账|有没有报名成功/.test(prompt)
   ) {
-    return 'schedule_slots'
+    return 'payment_order'
   }
   return undefined
 }
@@ -84,20 +136,16 @@ function detectRealtimeKind(prompt: string): RealtimeQueryKind | undefined {
 function detectRiskFlags(prompt: string, realtimeKind?: RealtimeQueryKind): RiskFlag[] {
   const flags = new Set<RiskFlag>()
   if (
-    realtimeKind === 'payment_order' ||
+    realtimeKind === 'payment_order' || realtimeKind === 'refund_status' ||
     /退费|退款|折扣|减免|优惠|返现|报销|收款|转账|付款|价格|单价|赔付|违约金/.test(prompt)
   ) {
     flags.add('money')
   }
-  if (/辞退|开除|调岗|降薪|晋升|绩效|编制|人事/.test(prompt)) {
-    flags.add('personnel')
-  }
+  if (/辞退|开除|调岗|降薪|晋升|绩效|编制|人事/.test(prompt)) flags.add('personnel')
   if (/答应|承诺|跟客户说|回复家长|对外发|签字|盖章|签约|保证|赠课|送课|特批|延期/.test(prompt)) {
     flags.add('external_commitment')
   }
-  if (/不可逆|作废|注销|永久删除|解约|退费|清退/.test(prompt)) {
-    flags.add('irreversible')
-  }
+  if (/不可逆|作废|注销|永久删除|解约|退费|清退/.test(prompt)) flags.add('irreversible')
   return [...flags]
 }
 
@@ -106,95 +154,55 @@ export function analyzeTurn(input: {
   previousConditions?: KnowledgeConditions
 }): UnderstandResult {
   const prompt = input.prompt.trim()
-  const reset = isTopicReset(prompt)
-  const baseConditions: KnowledgeConditions = reset ? {} : { ...(input.previousConditions ?? {}) }
-
-  const explicitCampus = detectCampus(prompt)
-  const explicitFormat = detectFormat(prompt)
-
-  const conditions: KnowledgeConditions = { ...baseConditions }
-  if (explicitCampus) {
-    conditions.campus = explicitCampus
+  const continuing = isSameTaskFollowUp(prompt, input.previousConditions)
+  const previous = continuing ? input.previousConditions : undefined
+  const question = previous?.pendingQuestion ?? previous?.activeQuestion
+  const signal = question && !prompt.includes(question) ? [prompt, question].join('\n') : prompt
+  const scenario = detectScenario(prompt) ?? previous?.scenario
+  const campus = detectCampus(prompt) ?? previous?.campus
+  const format = detectFormat(prompt) ?? previous?.format
+  const refundStage = scenario === 'refund' ? detectRefundStage(prompt) ?? previous?.refundStage : undefined
+  const task = scenario === 'refund' ? detectRefundTask(prompt) ?? previous?.task : undefined
+  const courseType = explicitValue(prompt, /(?:课程类型|课程类别|班型)[：:]\s*([^，。？?,\s]{1,24})/) ?? previous?.courseType
+  const learnerGroup = explicitValue(prompt, /(?:学员类型|学员范围|学员类别)[：:]\s*([^，。？?,\s]{1,24})/) ?? previous?.learnerGroup
+  const conditions: KnowledgeConditions = {
+    ...(scenario ? { scenario } : {}),
+    ...(task ? { task } : {}),
+    ...(campus ? { campus } : {}),
+    ...(format ? { format } : {}),
+    ...(refundStage ? { refundStage } : {}),
+    ...(courseType ? { courseType } : {}),
+    ...(learnerGroup ? { learnerGroup } : {}),
   }
-  if (explicitFormat) {
-    conditions.format = explicitFormat
+  const topicReset = isTopicReset(prompt) || Boolean(input.previousConditions?.activeQuestion && !continuing && !GREETING.test(prompt))
+  const common = { topicReset, conditions, ...(scenario ? { scenario } : {}), ...(task ? { task } : {}) }
+
+  if (GREETING.test(prompt)) {
+    return { ...common, intent: 'social', purpose: 'mixed', requiresOfficialPolicy: false, isUnderspecified: false, riskFlags: [] }
   }
 
-  const realtimeKind = detectRealtimeKind(prompt)
-  const riskFlags = detectRiskFlags(prompt, realtimeKind)
-
+  const realtimeKind = detectRealtimeKind(signal, scenario)
+  const riskFlags = detectRiskFlags(signal, realtimeKind)
   if (realtimeKind) {
     return {
-      intent: 'realtime_record',
-      purpose: 'mixed',
-      requiresOfficialPolicy: false,
-      realtimeKind,
-      topicReset: reset,
-      isUnderspecified: false,
-      conditions,
-      riskFlags,
+      ...common, intent: 'realtime_record', purpose: 'mixed', requiresOfficialPolicy: false,
+      realtimeKind, isUnderspecified: false, riskFlags,
     }
   }
 
-  const isGreetingLike =
-    prompt.length <= 24 &&
-    /^(你好|您好|嗨|哈喽|在吗|有人吗|早上好|下午好|晚上好|谢谢|感谢|明白|好的|收到|你是谁)[！!。,.，\s]*$/i.test(
-      prompt,
-    ) &&
-    !BUSINESS_KEYWORD_PATTERN.test(prompt)
+  const requiresOfficialPolicy = OFFICIAL_POLICY_PATTERN.test(signal)
+  const isFact = FACT_QUESTION.test(prompt) && !POLICY_QUESTION.test(prompt)
+  const asksPolicy = POLICY_QUESTION.test(signal) || LEGACY_POLICY_TOPIC.test(signal)
+  const asksCase = CASE_QUESTION.test(signal)
+  const isUnderspecified = !requiresOfficialPolicy && !scenario && !LEGACY_POLICY_TOPIC.test(signal)
+    && (prompt.length <= 20 || VAGUE_REQUEST.test(signal))
+  const purpose: KnowledgePurpose = isFact
+    ? 'fact'
+    : asksCase
+      ? asksPolicy ? 'mixed' : 'case'
+      : /赠课|送课|优惠|折扣|特批/.test(signal) && /答应|承诺|嫌|家长|客户/.test(signal)
+        ? 'mixed'
+        : 'policy'
 
-  if (isGreetingLike) {
-    return {
-      intent: 'social',
-      purpose: 'mixed',
-      requiresOfficialPolicy: false,
-      topicReset: reset,
-      isUnderspecified: false,
-      conditions,
-      riskFlags: [],
-    }
-  }
-
-  const requiresOfficialPolicy = OFFICIAL_POLICY_PATTERN.test(prompt)
-  const hasSpecificAnchor = requiresOfficialPolicy || SPECIFIC_TOPIC_PATTERN.test(prompt)
-  const isUnderspecified = !hasSpecificAnchor && (prompt.length <= 20 || VAGUE_REQUEST_PATTERN.test(prompt))
-
-  const hitsPolicy = POLICY_KEYWORD_PATTERN.test(prompt)
-  const hitsCase = CASE_KEYWORD_PATTERN.test(prompt)
-
-  if (requiresOfficialPolicy) {
-    return { intent: 'policy', purpose: 'policy', requiresOfficialPolicy, topicReset: reset,
-      isUnderspecified, conditions, riskFlags }
-  }
-  if (hitsPolicy && hitsCase) {
-    return {
-      intent: 'mixed',
-      purpose: 'mixed',
-      requiresOfficialPolicy,
-      topicReset: reset,
-      isUnderspecified,
-      conditions,
-      riskFlags,
-    }
-  }
-  if (hitsCase) {
-    return {
-      intent: 'case',
-      purpose: 'case',
-      requiresOfficialPolicy,
-      topicReset: reset,
-      isUnderspecified,
-      conditions,
-      riskFlags,
-    }
-  }
-  return {
-    intent: 'policy',
-    purpose: 'policy',
-    requiresOfficialPolicy,
-    topicReset: reset,
-    isUnderspecified,
-    conditions,
-    riskFlags,
-  }
+  return { ...common, intent: purpose, purpose, requiresOfficialPolicy, isUnderspecified, riskFlags }
 }

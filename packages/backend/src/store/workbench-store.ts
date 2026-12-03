@@ -619,7 +619,12 @@ export class WorkbenchStore {
     return row ? mapRunRow(row) : null
   }
 
-  appendRunTrace(runId: string, phase: TracePhase, at = new Date().toISOString()): RunTraceStep {
+  appendRunTrace(
+    runId: string,
+    phase: TracePhase,
+    at = new Date().toISOString(),
+    knowledge?: RunTraceStep['knowledge'],
+  ): RunTraceStep {
     return this.runInImmediateTx(() => {
       const row = this.db.prepare('SELECT trace_json FROM runs WHERE id = ?').get(runId) as { trace_json: string } | undefined
       if (!row) {
@@ -630,6 +635,7 @@ export class WorkbenchStore {
         stepIndex: trace.length,
         phase,
         at,
+        ...(knowledge ? { knowledge } : {}),
       }
       trace.push(step)
       this.db
@@ -733,6 +739,18 @@ export class WorkbenchStore {
     this.db
       .prepare('UPDATE runs SET status = ?, error_json = ?, updated_at = ? WHERE id = ?')
       .run(status, errorJson, new Date().toISOString(), runId)
+  }
+
+  getAnswerStyle(userId: string): 'brief' | 'steps' {
+    const row = this.db.prepare('SELECT answer_style FROM answer_preferences WHERE user_id = ?').get(userId)
+    return row?.answer_style === 'brief' ? 'brief' : 'steps'
+  }
+
+  setAnswerStyle(userId: string, style: 'brief' | 'steps'): void {
+    this.db.prepare(`
+      INSERT INTO answer_preferences (user_id, answer_style) VALUES (?, ?)
+      ON CONFLICT (user_id) DO UPDATE SET answer_style = excluded.answer_style
+    `).run(userId, style)
   }
 
   // ==================== Feedback ====================

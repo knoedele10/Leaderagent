@@ -6,7 +6,7 @@ import { AuthService, buildClearSessionCookie, buildSessionCookie } from './auth
 import { createBrainBridge, type BrainBridge } from './brain-bridge/index.js'
 import { attachBrainKnowledgeSync, openLiveKnowledge } from './knowledge-adapter/live-knowledge.js'
 import { createMockKnowledgePort } from './knowledge-adapter/mock.js'
-import type { KnowledgePort } from './knowledge-adapter/port.js'
+import type { KnowledgePort, KnowledgeReadiness } from './knowledge-adapter/port.js'
 import { RunService } from './run-service.js'
 import { resolveWorkbenchDbPath, WorkbenchStore } from './store/index.js'
 import { OpsStore } from './store/ops-store.js'
@@ -15,6 +15,7 @@ import { createReviewRoutes } from './routes/review-routes.js'
 import { OpsError } from './routes/ops-http.js'
 import { applyCorsHeaders, HttpRouteError, readJsonBody, sendApiError, sendJson } from './routes/http-base.js'
 import { conversationRoutes } from './routes/conversation-routes.js'
+import { handleKnowledgeRoutes, MemoryReviewError } from './routes/knowledge-routes.js'
 import { runRoutes } from './routes/run-routes.js'
 
 export interface WorkbenchAppOptions {
@@ -78,8 +79,18 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
   const reviewRoutes = createReviewRoutes(ops, brain)
   const agent = options.agent ?? createAgentRuntime({ knowledge, brain, gateway: options.gateway })
   const runService = new RunService(store, agent, {
+    knowledgeMode,
     ...(options.runTimeoutMs !== undefined ? { runTimeoutMs: options.runTimeoutMs } : {}),
   })
+
+  const checkKnowledgeReadiness = async (): Promise<KnowledgeReadiness> => {
+    if (knowledgeMode === 'mock') return { ready: false, reason: 'mock_mode' }
+    try {
+      return await knowledge.readiness?.() ?? { ready: false, reason: 'knowledge_unavailable' }
+    } catch {
+      return { ready: false, reason: 'knowledge_unavailable' }
+    }
+  }
 
   const openSseResponses = new Set<{ close: () => void }>()
 
@@ -111,15 +122,18 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     const parsedUrl = new URL(req.url ?? '/', 'http://localhost')
     const pathname = parsedUrl.pathname
 
-    // 1. Health Check (Public)
+    // Liveness remains available even when the approved knowledge is not ready.
     if (method === 'GET' && pathname === '/api/health') {
+      const knowledgeStatus = await checkKnowledgeReadiness()
       sendJson(res, 200, {
         ok: true,
         service: '@leader/backend',
         knowledgeMode,
         workbenchDb: dbPath === ':memory:' ? ':memory:' : 'configured',
         brainMode: brain.enabled ? 'enabled' : 'disabled',
-        agentReady: true,
+        agentReady: knowledgeMode === 'mock' || knowledgeStatus.ready,
+        knowledgeReady: knowledgeStatus.ready,
+        ...(!knowledgeStatus.ready ? { knowledgeReason: knowledgeStatus.reason } : {}),
         modelMode: agent.gateway.isRemoteConfigured() ? 'remote' : 'local-fallback',
       })
       return
@@ -140,12 +154,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
         sendApiError(res, result.status, result.error.code, result.error.message)
         return
       }
-      sendJson(
-        res,
-        200,
-        { user: result.user },
-        { 'Set-Cookie': buildSessionCookie(result.rawToken) },
-      )
+      sendJson(res, 200, { user: result.user }, { 'Set-Cookie': buildSessionCookie(result.rawToken) })
       return
     }
 
@@ -156,12 +165,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
         sendApiError(res, result.status, result.error.code, result.error.message)
         return
       }
-      sendJson(
-        res,
-        201,
-        { user: result.user },
-        { 'Set-Cookie': buildSessionCookie(result.rawToken) },
-      )
+      sendJson(res, 201, { user: result.user }, { 'Set-Cookie': buildSessionCookie(result.rawToken) })
       return
     }
 
@@ -177,8 +181,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     if (method === 'GET' && pathname === '/api/workbench/models') {
       const user = requireAuthenticatedUser(req, res)
       if (!user) return
-      const catalog = await agent.gateway.getCatalog()
-      sendJson(res, 200, catalog)
+      sendJson(res, 200, await agent.gateway.getCatalog())
       return
     }
 
@@ -198,8 +201,11 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
       return (admin ? adminRoutes : reviewRoutes)(req, res, parsedUrl, actor)
     }
 
-    const context = { method, pathname, req, res, store, auth, runService, knowledge,
-      requireAuthenticatedUser, openSseResponses }
+    const context = {
+      method, pathname, req, res, store, auth, runService, knowledge,
+      requireAuthenticatedUser, openSseResponses,
+    }
+    if (await handleKnowledgeRoutes({ ...context, checkKnowledgeReadiness, knowledgeMode })) return
     if (pathname.startsWith('/api/runs/')) return runRoutes(context)
     if (/^\/api\/(?:conversations|citations|answers)(?:\/|$)/.test(pathname)) return conversationRoutes(context)
 
@@ -218,7 +224,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
           if (!res.writableEnded) res.end()
           return
         }
-        if (error instanceof HttpRouteError || error instanceof OpsError) {
+        if (error instanceof HttpRouteError || error instanceof OpsError || error instanceof MemoryReviewError) {
           sendApiError(res, error.status, error.code, error.message)
           return
         }

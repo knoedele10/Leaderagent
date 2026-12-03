@@ -6,8 +6,8 @@ import type { UnderstandResult } from './understand.js'
 import type { KnowledgeRetrieveResult } from '../knowledge-adapter/port.js'
 import { buildContextualClarifications } from './ask-clarify.js'
 import { analogicalActions, cardApplies, choosePrinciples, transferredRisks } from './brain-candidates.js'
-import { analogicalDraft, createEvidenceResolver } from './brain-evidence.js'
 import { redactAnalogicalSpecifics } from './brain-claims.js'
+import { analogicalDraft, createEvidenceResolver } from './brain-evidence.js'
 import { composeBrainAnswer } from './brain-response.js'
 import { LOCAL_FALLBACK_MODEL_ID } from './model-gateway.js'
 
@@ -40,10 +40,9 @@ async function selectPrinciples(input: AskPipelineInput, brain: BrainQuery, card
 
 export async function answerWithBrain(input: {
   run: AskPipelineInput; brain: BrainQuery; knowledge: KnowledgeRetrieveResult; understanding: UnderstandResult;
-  query: string; rounds: number;
+  query: string; rounds: number; retrievalMs?: number
 }): Promise<AskPipelineOutput> {
-  const { brain, run, knowledge, understanding, query, rounds } = input
-  await run.onTrace('gating')
+  const { brain, run, knowledge, understanding, query, rounds, retrievalMs } = input
   const policy = understanding.requiresOfficialPolicy
   const resolver = createEvidenceResolver(run, knowledge.citations, understanding.conditions)
   const liveIds = knowledge.citations.filter(c => c.visibility === 'public').slice(0, 16).map(c => c.citationId)
@@ -87,8 +86,31 @@ export async function answerWithBrain(input: {
   const needClarify = !conflict && (missing.length > 0 || underspecified
     || (!policy && !highRisk && !directCitations.length && !allowAnalogy && !provisional.length))
   const clarifying = needClarify && rounds < MAX_BRAIN_CLARIFY_ROUNDS
-  const answer: RunAnswer = { id: `ans_${randomUUID()}`, conclusion: '', steps: [], confidence: 'low',
-    citations: [], pendingLeaderConfirm: false, riskFlags: flags }
+
+  await run.onTrace('gating', {
+    candidateCount: liveMatches.length,
+    documentCount: knowledge.documents?.length,
+    memoryCount: knowledge.memories?.length,
+    scenario: understanding.scenario,
+    task: understanding.task,
+    purpose: understanding.purpose,
+    conditionKeys: Object.keys(understanding.conditions)
+      .filter(k => k !== 'task' && k !== 'scenario' && k !== 'pendingQuestion' && k !== 'activeQuestion'),
+    missingConditions: missing,
+    conflict,
+    exclusions: knowledge.diagnostics?.exclusions,
+    ...(retrievalMs !== undefined ? { retrievalMs } : {}),
+    citations: liveMatches.map(({ citationId, version }) => ({ citationId, ...(version ? { version } : {}) })),
+  })
+
+  const kind: NonNullable<RunAnswer['kind']> = needClarify
+    ? (clarifying ? 'needs_more_info' : 'needs_verification')
+    : highRisk || (policy && !official.length) ? 'needs_verification'
+    : provisional.length ? 'insufficient' : 'answered'
+  const answer: RunAnswer = {
+    id: `ans_${randomUUID()}`, kind, conclusion: '', steps: [], confidence: 'low',
+    citations: [], pendingLeaderConfirm: false, riskFlags: flags,
+  }
   if (needClarify) {
     if (clarifying) {
       const labels = missing.map(key => conditionLabels[key] ?? key).join('、')
@@ -130,6 +152,8 @@ export async function answerWithBrain(input: {
     answer.confidence = evidenceItems.some(c => c.kind === 'policy') ? 'high' : 'medium'
   }
   const nextConditions = { ...understanding.conditions }
+  nextConditions.activeQuestion = (run.previousConditions?.pendingQuestion
+    ?? run.previousConditions?.activeQuestion ?? run.prompt.trim()).slice(0, 400)
   if (clarifying) nextConditions.pendingQuestion = query.slice(-1200)
   else delete nextConditions.pendingQuestion
   await run.onTrace('composing')

@@ -58,6 +58,7 @@ def _read_documents(
     has_kind = "kind" in doc_cols
     has_withdrawn = "withdrawn" in doc_cols
     has_scope = "scope_json" in doc_cols
+    has_published = "published" in doc_cols
 
     cols = [
         "d.document_id",
@@ -74,6 +75,8 @@ def _read_documents(
     where = ["d.active = 1"]
     if has_withdrawn:
         where.append("d.withdrawn = 0")
+    if has_published:
+        where.append("d.published = 1")
     if not include_samples:
         where.append("d.status = 'reviewed'")
 
@@ -121,10 +124,11 @@ def _read_memories(
     )
     doc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(knowledge_documents)")}
     withdrawn = "d.withdrawn" if "withdrawn" in doc_cols else "0"
+    published = "d.published" if "published" in doc_cols else "1"
     kind_column = "d.kind" if "kind" in doc_cols else "'fact'"
     src_sql = (
         "SELECT p.document_id, p.version, p.passage_id, d.status, d.active, "
-        f"{withdrawn} AS withdrawn, {kind_column} AS kind "
+        f"{withdrawn} AS withdrawn, {published} AS published, {kind_column} AS kind "
         "FROM knowledge_memory_sources s "
         "LEFT JOIN knowledge_passages p ON p.row_id = s.source_passage_id "
         "LEFT JOIN knowledge_documents d ON d.document_id = p.document_id AND d.version = p.version "
@@ -140,8 +144,13 @@ def _read_memories(
         source_ids: list[str] = []
         if {"knowledge_memory_sources", "knowledge_documents", "knowledge_passages"} <= tables:
             sources = conn.execute(src_sql, (row["row_id"],)).fetchall()
-            if not sources or any(s["status"] != "reviewed" or s["withdrawn"]
-                                  or (s["kind"] == "policy" and not s["active"]) for s in sources):
+            if not sources or any(
+                s["status"] != "reviewed"
+                or s["withdrawn"]
+                or not s["published"]
+                or (s["kind"] == "policy" and not s["active"])
+                for s in sources
+            ):
                 continue
             for s in sources:
                 if s["active"]:

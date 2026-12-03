@@ -1,5 +1,6 @@
-import type { AnswerConfidence, CitationItem, RunAnswer } from '@leader/shared'
-import type { KnowledgeRetrieveResult } from '../knowledge-adapter/port.js'
+import type { CitationItem, RunAnswer } from '@leader/shared'
+import type { KnowledgePurpose, KnowledgeRetrieveResult } from '../knowledge-adapter/port.js'
+import { MISSING_CONDITION_QUESTIONS } from './ask-clarify.js'
 import type { RealtimeQueryKind, UnderstandResult } from './understand.js'
 
 function buildRealtimeAnswer(kind: RealtimeQueryKind | undefined): {
@@ -7,6 +8,13 @@ function buildRealtimeAnswer(kind: RealtimeQueryKind | undefined): {
   steps: string[]
   followUp: string
 } {
+  if (kind === 'refund_status') {
+    return {
+      conclusion: '退款审批与到账进度需要查这笔退款的实时记录。目前问答还没有读到该笔记录。',
+      steps: ['请用订单号或退款单号在有权限的退款或财务工作台核对状态。'],
+      followUp: '如果你没有查看权限，请由经办教务或财务核实后再通知家长。',
+    }
+  }
   if (kind === 'payment_order') {
     return {
       conclusion:
@@ -29,117 +37,98 @@ function buildRealtimeAnswer(kind: RealtimeQueryKind | undefined): {
   }
 }
 
+export function eligibleCitations(retrieval: KnowledgeRetrieveResult, purpose: KnowledgePurpose): CitationItem[] {
+  if (retrieval.matchStatus === 'no_match') return []
+  return retrieval.citations.filter((item) => {
+    if (item.visibility !== 'public' || !item.snippet?.trim() || item.kind === 'judgment') return false
+    if (purpose !== 'mixed' && item.kind !== purpose) return false
+    const state = retrieval.evidence?.[item.kind]?.status
+    return state === undefined || state === 'candidates'
+  })
+}
+
+export function pickFallbackCitations(citations: CitationItem[], purpose: KnowledgePurpose): CitationItem[] {
+  if (purpose !== 'mixed') return citations.slice(0, 1)
+  const policy = citations.find(item => item.kind === 'policy')
+  const example = citations.find(item => item.kind === 'case')
+  return [...(policy ? [policy] : []), ...(example ? [example] : [])]
+}
+
 export function buildDeterministicDraft(input: {
   understanding: UnderstandResult
-  retrieval: KnowledgeRetrieveResult
-  publicCitations: CitationItem[]
+  missingConditions: string[]
+  citations: CitationItem[]
+  kind: NonNullable<RunAnswer['kind']>
+  verifiedRecord?: string
   clarifyCapped: boolean
+  conflict: boolean
   noPolicyCommitmentBlock: boolean
-  enterClarification: boolean
-  roundNumber: number
-}): {
-  conclusion: string
-  steps: string[]
-  followUp?: string
-  confidence: AnswerConfidence
-} {
-  if (input.understanding.intent === 'social') {
+}): Pick<RunAnswer, 'conclusion' | 'steps' | 'followUp' | 'confidence'> {
+  if (input.kind === 'conversation') {
     return {
       conclusion: '你好，我是领导工作分身。你可以直接问我业务流程规范、家长沟通口径或疑难排期判断。',
-      steps: [
-        '直接描述当前遇到的业务问题（如试听预约条件、交接规范、客户沟通场景）。',
-        '如果是特定校区或线上/线下业务，顺带写明校区和形式会更精准。',
-      ],
+      steps: ['直接描述当前在办的事，有校区、课程等条件也可以一并说明。'],
       confidence: 'high',
     }
   }
 
   if (input.understanding.intent === 'realtime_record') {
-    const realtime = buildRealtimeAnswer(input.understanding.realtimeKind)
+    if (input.verifiedRecord) {
+      return { conclusion: input.verifiedRecord, steps: [], confidence: 'high' }
+    }
+    return { ...buildRealtimeAnswer(input.understanding.realtimeKind), confidence: 'low' }
+  }
+
+  if (input.conflict || input.noPolicyCommitmentBlock) {
     return {
-      ...realtime,
+      conclusion: input.conflict
+        ? '现有资料对这件事的口径有冲突，请先核实，不要直接据此承诺或办理。'
+        : '手头没有可用于这项承诺的现行制度，不能先对家长作出承诺。',
+      steps: ['请把涉及的资料版本和具体情况交给负责教务或主管核对。'],
+      followUp: '确认适用口径后，再按正式规定执行。',
       confidence: 'low',
     }
   }
 
-  if (input.noPolicyCommitmentBlock) {
+  if (input.kind === 'needs_more_info') {
     return {
-      conclusion:
-        '当前未检索到已审定的统一优惠/赠课制度，且历史案例口径存在明显冲突（活动特批 vs 常规驳回），严禁据此向家长先行作出赠课或特批承诺。',
-      steps: [
-        '先向家长说明当期无书面统一赠课口径，需按正式制度或主管审批为准，避免口头先行承诺引发后续退费纠纷。',
-        '如需破例申请，请整理学员意向班型与特殊背景提交领导/主管书面复核审批后再回复。',
-      ],
-      followUp: '已自动标记为待领导确认，请勿在领导确认前对外松口承诺。',
+      conclusion: input.missingConditions.length
+        ? '还缺会影响适用条款的信息，我先核对这几个条件。'
+        : '需要再确认一下正在处理的业务情况，才能找到合适的依据。',
+      steps: ['补齐关键信息后，再核对对应原文。'],
+      followUp: input.missingConditions.length
+        ? [...new Set(input.missingConditions.map(key => MISSING_CONDITION_QUESTIONS[key] ?? '能补充会影响办理的具体情况吗？'))].join(' ')
+        : '能说一下具体在办什么事、卡在哪一步吗？',
+      confidence: input.citations.length > 0 && input.missingConditions.length > 0 ? 'medium' : 'low',
+    }
+  }
+
+  if (input.kind === 'insufficient') {
+    return {
+      conclusion: input.clarifyCapped
+        ? '目前提供的信息还无法确认适用的现行依据。'
+        : '目前没有找到能支撑这项答复的已审核资料。',
+      steps: ['请向该业务的经办教务或资料负责人核实适用规定。'],
       confidence: 'low',
     }
   }
 
-  const missingConditions = input.retrieval.missingConditions ?? []
-  if (input.clarifyCapped) {
-    return {
-      conclusion: '目前补充的信息还没法匹配到明确制度规定，这事我先不盲目拍板，免得误导执行。',
-      steps:
-        input.publicCitations.length > 0
-          ? input.publicCitations.map((item) => item.snippet || item.title)
-          : ['请将完整前因后果、涉及校区/金额与学员诉求整理后找主管或领导当面确认。'],
-      followUp: '你把完整情况整理一下找主管或当面确认后再对外回复。',
-      confidence: 'low',
-    }
-  }
-
-  if (missingConditions.length > 0) {
-    const steps =
-      input.publicCitations.length > 0
-        ? [
-            '预约前置核对（通用）：先收集学员年级、科目诉求、家长近两段可约时段与联系方式。',
-            '审核衔接顺序（通用）：先由顾问初审信息完整度，再转教务排课复核锁定师资，严禁跳步口头承诺时段。',
-          ]
-        : ['先确认学员基本诉求与可约时间，暂不作具体教室或时段承诺。']
-    return {
-      conclusion: '不同校区和线上/线下试听的执行细节、改期时限不一样，在确认具体条件前先按通用步走：',
-      steps,
-      followUp: '方便说一下这次是线上还是线下试听、在哪个校区吗？我给你对应细则。',
-      confidence: input.publicCitations.length > 0 ? 'medium' : 'low',
-    }
-  }
-
-  if (input.enterClarification) {
-    return {
-      conclusion: '这事我还缺一点具体背景，先别急着下定论。眼下你先按稳妥方式处理：',
-      steps: [
-        '如果涉及退费、赠课或对外承诺，先不要口头答应，优先安抚情绪并约定反馈时间。',
-        '具体是卡在哪个环节了（试听审核、临时改期，还是价格优惠争议）？',
-      ],
-      followUp: '你可以直接告诉我具体经过，或者点下面常见情况接着聊。',
-      confidence: 'low',
-    }
-  }
-
-  if (input.publicCitations.length === 0) {
-    return {
-      conclusion: '手头暂无直接对应的书面规则或案例，先暂停下定论，请找主管/领导确认一下。',
-      steps: [
-        '补充更多业务背景（如涉及产品、校区、是否涉及费用或对外承诺）。',
-        '涉及对外承诺或特批事项时，等待领导确认意见后再对外执行。',
-      ],
-      confidence: 'low',
-    }
-  }
-
-  const primary = input.publicCitations[0]!
-  const steps = input.publicCitations.map((item) =>
-    item.snippet ? `${item.title}：${item.snippet}` : item.title,
-  )
-
+  const primary = input.citations[0]!
+  const label = primary.kind === 'policy' ? '可核对的制度' : primary.kind === 'fact' ? '可核对的资料' : '可参考的历史案例'
   return {
-    conclusion: `按「${primary.title}」来办：${primary.snippet ?? '参照下面步骤推进。'}`,
-    steps,
-    confidence: input.publicCitations.some((item) => item.kind === 'policy') ? 'high' : 'medium',
+    conclusion: `${label}是「${primary.title}」。`,
+    steps: input.citations.map(item => `${item.kind === 'case' ? '案例参考' : '原文摘录'}｜${item.snippet}`),
+    confidence: primary.kind === 'policy' ? 'high' : 'medium',
   }
 }
 
-export function formatStreamableReplyText(answer: Pick<RunAnswer, 'conclusion' | 'steps' | 'followUp'>): string {
+export function formatStreamableReplyText(
+  answer: Pick<RunAnswer, 'conclusion' | 'steps' | 'followUp'>,
+  style?: 'brief' | 'steps',
+): string {
+  if (style === 'brief') {
+    return [answer.conclusion, ...answer.steps, answer.followUp].filter(Boolean).join('\n')
+  }
   const lines: string[] = [answer.conclusion, '']
   answer.steps.forEach((step, idx) => {
     lines.push(`${idx + 1}. ${step}`)
@@ -168,10 +157,7 @@ export function normalizeSelectedCitations(
   selectedIds: string[] | undefined,
   allowedPublic: CitationItem[],
 ): CitationItem[] {
-  if (allowedPublic.length === 0) return []
-  if (!selectedIds || selectedIds.length === 0) {
-    return allowedPublic
-  }
+  if (allowedPublic.length === 0 || !Array.isArray(selectedIds)) return []
   const allowedById = new Map(allowedPublic.map((item) => [item.citationId, item]))
   const verified: CitationItem[] = []
   const seen = new Set<string>()
@@ -183,5 +169,5 @@ export function normalizeSelectedCitations(
       verified.push(hit)
     }
   }
-  return verified.length > 0 ? verified : allowedPublic
+  return verified
 }

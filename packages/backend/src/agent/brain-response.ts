@@ -11,14 +11,15 @@ const internalMarker = /\b(?:SELF-ARCH-|SKILL-|LOCAL-|selectedCitationIds)|leade
 const replyLimit = 2400
 const sentenceLimit = 640
 
-function lockedText(answer: RunAnswer) {
+function lockedText(answer: RunAnswer, style?: AskPipelineInput['answerStyle']) {
+  if (style === 'brief') return [answer.conclusion, ...answer.steps, answer.followUp].filter(Boolean).join('\n')
   return [answer.conclusion, ...answer.steps.map((step, i) => `${i + 1}. ${step}`), answer.followUp]
     .filter(Boolean).join('\n')
 }
 
 export async function composeBrainAnswer(run: AskPipelineInput, brain: BrainQuery, answer: RunAnswer,
   query: string): Promise<string> {
-  const draft = lockedText(answer)
+  const draft = lockedText(answer, run.answerStyle)
   let emitted = ''
   const safeToPolish = answer.confidence !== 'low' && !answer.pendingLeaderConfirm && !answer.clarifications?.length
     && !answer.riskFlags.length && Boolean(answer.steps.length)

@@ -5,6 +5,7 @@ import { KnowledgeService, KnowledgeStore, openDatabase } from '@leader/knowledg
 import type { BrainBridge } from '../brain-bridge/index.js'
 import type { KnowledgePort } from './port.js'
 import { createKnowledgeServicePort } from './service-bridge.js'
+import { loadPilotManifest } from './pilot-readiness.js'
 import { createCitationAuthority } from './citation-authority.js'
 
 const workspaceRoot = fileURLToPath(new URL('../../../../', import.meta.url))
@@ -44,14 +45,17 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
   const db = openDatabase(dbPath)
   const service = new KnowledgeService(db)
   const store = new KnowledgeStore(db)
-  const port: KnowledgePort = { ...createKnowledgeServicePort(service, { includeAllReviewedOnNonPolicy: true }),
-    resolveForAnswer: createCitationAuthority(db, store, service) }
+  const pilot = loadPilotManifest(process.env.KNOWLEDGE_PILOT_MANIFEST)
+  const port: KnowledgePort = {
+    ...createKnowledgeServicePort(service, { includeAllReviewedOnNonPolicy: true, pilot }),
+    resolveForAnswer: createCitationAuthority(db, store, service),
+  }
   let closed = false
 
   const docsStmt = db.prepare(`
     SELECT document_id, version, kind, scope_json
     FROM knowledge_documents
-    WHERE active = 1 AND withdrawn = 0 AND status = 'reviewed'
+    WHERE active = 1 AND withdrawn = 0 AND status = 'reviewed' AND published = 1
     ORDER BY document_id, version
   `)
   const memsStmt = db.prepare(`
@@ -61,7 +65,8 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
     ORDER BY memory_id, revision
   `)
 
-  const sourcesStmt = db.prepare(`SELECT m.memory_id, m.revision, d.document_id, d.version, d.active, d.status, d.withdrawn
+  const sourcesStmt = db.prepare(`SELECT m.memory_id, m.revision, d.document_id, d.version,
+    d.active, d.status, d.withdrawn, d.published
     FROM knowledge_memory_revisions m JOIN knowledge_memory_sources s ON s.revision_id = m.row_id
     JOIN knowledge_passages p ON p.row_id = s.source_passage_id
     JOIN knowledge_documents d ON d.document_id = p.document_id AND d.version = p.version

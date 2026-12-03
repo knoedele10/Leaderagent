@@ -68,9 +68,10 @@ def _build_base_cards(
     counters: dict[str, int] = defaultdict(int)
 
     for rec in records:
-        full_text = f"{rec.title}\n{rec.text}"
-        topics = detect_topics(full_text)
-        scenes = detect_scenes(full_text)
+        full_text = "\n".join(p for p in (rec.title, rec.context, rec.text) if p)
+        scenario = str(rec.rule.get("scenario", "")) if isinstance(rec.rule, dict) else ""
+        topics = detect_topics(full_text, category=rec.category, scenario=scenario)
+        scenes = detect_scenes(full_text, category=rec.category, scenario=scenario)
         archetypes = detect_archetypes(full_text)
         risks = detect_risks(full_text)
         qtypes = detect_question_types(rec.kind, full_text)
@@ -90,7 +91,10 @@ def _build_base_cards(
                 entity_cards[ent_id] = _make_entity_card(ent, rec.citation_id, now_iso)
 
         vis = rec.visibility if rec.visibility in ("public", "private") else "public"
-        boundary = "；".join(exclusions) if exclusions else ""
+        notes = [*exclusions]
+        if rec.context and rec.context not in notes:
+            notes.append(rec.context)
+        boundary = "；".join(notes) if notes else ""
         card = BrainCard(
             id=card_id,
             card_type=card_type,
@@ -131,8 +135,51 @@ def _build_base_cards(
     return cards
 
 
-def _wire_dynamic_relations(cards: list[BrainCard]) -> None:
+def _norm_vals(val: object) -> set[str]:
+    items = val if isinstance(val, list) else [val] if isinstance(val, str) else []
+    return {str(v).strip().casefold() for v in items if str(v).strip()}
+
+
+def _rules_overlap(rule_a: dict, rule_b: dict) -> bool:
+    app_a = rule_a.get("appliesWhen") or {}
+    app_b = rule_b.get("appliesWhen") or {}
+    for key in set(app_a) & set(app_b):
+        if not (_norm_vals(app_a[key]) & _norm_vals(app_b[key])):
+            return False
+    for r_self, app_other in ((rule_a, app_b), (rule_b, app_a)):
+        for exc in r_self.get("exclusions") or []:
+            if isinstance(exc, dict) and exc and all(
+                (_norm_vals(app_other.get(k)) & _norm_vals(v)) for k, v in exc.items()
+            ):
+                return False
+    return True
+
+
+def _wire_dynamic_relations(
+    cards: list[BrainCard],
+    records: list[RawKnowledgeRecord] | None = None,
+) -> None:
     non_entities = [c for c in cards if c.card_type != "entity"]
+    rec_by_cite = {r.citation_id: r for r in (records or [])}
+
+    # 0. 结构化条款 rule.decision 同场景/事项/key 不同 outcome 且非互斥条件 -> CONFLICTS
+    ruled: list[tuple[BrainCard, dict]] = []
+    for card in non_entities:
+        if card.card_type != "policy_rule" or not card.kb_citation_ids:
+            continue
+        rule = getattr(rec_by_cite.get(card.kb_citation_ids[0]), "rule", None)
+        if isinstance(rule, dict) and isinstance(rule.get("decision"), dict):
+            ruled.append((card, rule))
+    for i, (card_a, rule_a) in enumerate(ruled):
+        dec_a = rule_a["decision"]
+        key_a = (rule_a.get("scenario"), rule_a.get("task") or "", dec_a.get("key"))
+        for card_b, rule_b in ruled[i + 1 :]:
+            dec_b = rule_b["decision"]
+            key_b = (rule_b.get("scenario"), rule_b.get("task") or "", dec_b.get("key"))
+            if key_a == key_b and dec_a.get("outcome") != dec_b.get("outcome") and _rules_overlap(rule_a, rule_b):
+                note = f"同场景结构化条款决定 {dec_a.get('key')} 存在冲突口径"
+                card_a.relations.append(CardRelation("CONFLICTS", card_b.id, note))
+                card_b.relations.append(CardRelation("CONFLICTS", card_a.id, note))
 
     # 1. 条件窄化制度 EXCEPTION_OF 同主题宽泛/通用制度
     broad_policies = [
@@ -196,7 +243,7 @@ def extract_cards_from_records(
     """Distill KB records into all 7 card types, mother principles, and relations."""
     now_iso = utc_now_iso()
     base_cards = _build_base_cards(records, now_iso)
-    _wire_dynamic_relations(base_cards)
+    _wire_dynamic_relations(base_cards, records)
     public_records = [r for r in records if r.visibility == "public" and r.status == "reviewed"]
     public_cards = [c for c in base_cards if c.tags.visibility == "public" and c.status == "confirmed"]
     arch_cards, arch_mode = synthesize_archetype_cards(public_cards, llm_client, mode, now_iso)

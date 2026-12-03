@@ -53,7 +53,7 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
   let closed = false
 
   const docsStmt = db.prepare(`
-    SELECT document_id, version, kind, scope_json
+    SELECT document_id, version, kind, category, scope_json
     FROM knowledge_documents
     WHERE active = 1 AND withdrawn = 0 AND status = 'reviewed' AND published = 1
     ORDER BY document_id, version
@@ -63,6 +63,14 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
     FROM knowledge_memory_revisions
     WHERE status = 'published'
     ORDER BY memory_id, revision
+  `)
+  const rulesStmt = db.prepare(`
+    SELECT p.document_id, p.version, p.passage_id, r.visibility, r.rule_json
+    FROM knowledge_passage_rules r
+    JOIN knowledge_passages p ON p.row_id = r.passage_row_id
+    JOIN knowledge_documents d ON d.document_id = p.document_id AND d.version = p.version
+    WHERE d.active = 1 AND d.withdrawn = 0 AND d.status = 'reviewed' AND d.published = 1
+    ORDER BY p.document_id, p.version, p.passage_id
   `)
 
   const sourcesStmt = db.prepare(`SELECT m.memory_id, m.revision, d.document_id, d.version,
@@ -81,8 +89,9 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
       if (closed) return ''
       const docs = docsStmt.all()
       const mems = memsStmt.all()
+      const rules = rulesStmt.all()
       const sources = sourcesStmt.all()
-      return createHash('sha256').update(JSON.stringify({ docs, mems, sources })).digest('hex')
+      return createHash('sha256').update(JSON.stringify({ docs, mems, rules, sources })).digest('hex')
     },
     hasKnowledgeFrontmatter: detectKnowledgeFrontmatter,
     tryImportMarkdown(markdown: string) {

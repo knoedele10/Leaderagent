@@ -23,9 +23,12 @@ class RawKnowledgeRecord:
     applicability: str = ""
     exceptions: str = ""
     source_citation_ids: list[str] = field(default_factory=list)
+    category: str = ""
+    context: str = ""
+    rule: dict[str, Any] = field(default_factory=dict)
 
     def to_anchor_dict(self) -> dict[str, Any]:
-        return {
+        anchor = {
             "citation_id": self.citation_id,
             "kind": self.kind,
             "title": self.title,
@@ -36,6 +39,13 @@ class RawKnowledgeRecord:
             "status": self.status,
             "text": self.text,
         }
+        if self.category:
+            anchor["category"] = self.category
+        if self.context:
+            anchor["context"] = self.context
+        if self.rule:
+            anchor["rule"] = self.rule
+        return anchor
 
 
 def _safe_json(raw: str | None) -> dict[str, Any]:
@@ -48,29 +58,51 @@ def _safe_json(raw: str | None) -> dict[str, Any]:
         return {}
 
 
+def _doc_locator(row: sqlite3.Row, has_path: bool) -> str:
+    section = str(row["section"])
+    if has_path and row["section_path_json"]:
+        try:
+            path = json.loads(str(row["section_path_json"]))
+            if isinstance(path, list) and len(path) > 1:
+                section = " / ".join(str(x) for x in path[1:] if str(x).strip()) or section
+        except Exception:
+            pass
+    return f"{row['source']} · {section}"
+
+
 def _read_documents(
     conn: sqlite3.Connection,
     include_samples: bool,
+    tables: set[str],
 ) -> list[RawKnowledgeRecord]:
-    doc_cols = {
-        r["name"] for r in conn.execute("PRAGMA table_info(knowledge_documents)").fetchall()
-    }
+    doc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(knowledge_documents)").fetchall()}
+    pas_cols = {r["name"] for r in conn.execute("PRAGMA table_info(knowledge_passages)").fetchall()}
     has_kind = "kind" in doc_cols
     has_withdrawn = "withdrawn" in doc_cols
     has_scope = "scope_json" in doc_cols
     has_published = "published" in doc_cols
+    has_category = "category" in doc_cols
+    has_context = "context_text" in pas_cols
+    has_path = "section_path_json" in pas_cols
+    has_rules = "knowledge_passage_rules" in tables
+
+    priv_docs: set[tuple[str, str]] = set()
+    if has_rules:
+        priv_sql = (
+            "SELECT DISTINCT p.document_id, p.version FROM knowledge_passage_rules r "
+            "JOIN knowledge_passages p ON p.row_id = r.passage_row_id WHERE r.visibility = 'private'"
+        )
+        priv_docs = {(str(r["document_id"]), str(r["version"])) for r in conn.execute(priv_sql).fetchall()}
 
     cols = [
-        "d.document_id",
-        "d.version",
-        "d.title",
-        "d.source",
-        "d.status",
-        "p.passage_id",
-        "p.section",
-        "p.text",
+        "d.document_id", "d.version", "d.title", "d.source", "d.status", "p.passage_id", "p.section", "p.text",
         "d.kind AS doc_kind" if has_kind else "'fact' AS doc_kind",
         "d.scope_json AS scope_json" if has_scope else "NULL AS scope_json",
+        "d.category AS doc_category" if has_category else "NULL AS doc_category",
+        "p.context_text AS context_text" if has_context else "NULL AS context_text",
+        "p.section_path_json AS section_path_json" if has_path else "NULL AS section_path_json",
+        "r.visibility AS rule_vis" if has_rules else "'public' AS rule_vis",
+        "r.rule_json AS rule_json" if has_rules else "NULL AS rule_json",
     ]
     where = ["d.active = 1"]
     if has_withdrawn:
@@ -80,33 +112,33 @@ def _read_documents(
     if not include_samples:
         where.append("d.status = 'reviewed'")
 
+    join_rule = "LEFT JOIN knowledge_passage_rules r ON r.passage_row_id = p.row_id " if has_rules else ""
     sql = (
         f"SELECT {', '.join(cols)} FROM knowledge_passages p "
-        "JOIN knowledge_documents d "
-        "ON d.document_id = p.document_id AND d.version = p.version "
-        f"WHERE {' AND '.join(where)} ORDER BY p.row_id ASC"
+        "JOIN knowledge_documents d ON d.document_id = p.document_id AND d.version = p.version "
+        f"{join_rule}WHERE {' AND '.join(where)} ORDER BY p.row_id ASC"
     )
     items: list[RawKnowledgeRecord] = []
     for row in conn.execute(sql).fetchall():
-        doc_id = str(row["document_id"])
-        version = str(row["version"])
-        passage_id = str(row["passage_id"])
-        cite_id = (
-            f"document:{doc_id}:{version}:{passage_id}"
-            if has_kind
-            else f"{doc_id}@{version}#{passage_id}"
-        )
+        doc_id, version, passage_id = str(row["document_id"]), str(row["version"]), str(row["passage_id"])
+        cite_id = f"document:{doc_id}:{version}:{passage_id}" if has_kind else f"{doc_id}@{version}#{passage_id}"
+        vis = "private" if has_rules and row["rule_vis"] == "private" else "public"
+        raw_ctx = str(row["context_text"] or "").strip() if has_context else ""
+        ctx = "" if (doc_id, version) in priv_docs and vis == "public" else raw_ctx
         items.append(
             RawKnowledgeRecord(
                 citation_id=cite_id,
                 kind=str(row["doc_kind"] or "fact"),
                 title=str(row["title"]),
                 text=str(row["text"]),
-                locator=f"{row['source']} · {row['section']}",
+                locator=_doc_locator(row, has_path),
                 version=version,
-                visibility="public",
+                visibility=vis,
                 scope=_safe_json(row["scope_json"]),
                 status=str(row["status"]),
+                category=str(row["doc_category"] or "").strip() if has_category else "",
+                context=ctx,
+                rule=_safe_json(row["rule_json"]) if has_rules else {},
             )
         )
     return items
@@ -201,7 +233,7 @@ def read_from_knowledge_sqlite(
         tables = {str(r["name"]) for r in rows}
         records: list[RawKnowledgeRecord] = []
         if "knowledge_documents" in tables and "knowledge_passages" in tables:
-            records.extend(_read_documents(conn, include_samples))
+            records.extend(_read_documents(conn, include_samples, tables))
         if "knowledge_memory_revisions" in tables:
             records.extend(_read_memories(conn, tables))
         return records
@@ -228,6 +260,9 @@ def load_from_json_file(json_path: Path) -> list[RawKnowledgeRecord]:
                 applicability=str(item.get("applicability", "")),
                 exceptions=str(item.get("exceptions", "")),
                 source_citation_ids=list(item.get("source_citation_ids", [])),
+                category=str(item.get("category", "")),
+                context=str(item.get("context", "")),
+                rule=dict(item.get("rule", {})),
             )
         )
     return records

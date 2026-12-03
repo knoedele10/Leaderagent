@@ -4,7 +4,7 @@ import type { BrainCard, BrainQuery } from '../brain-bridge/index.js'
 import type { AskPipelineInput, AskPipelineOutput } from './ask-pipeline.js'
 import type { UnderstandResult } from './understand.js'
 import type { KnowledgeRetrieveResult } from '../knowledge-adapter/port.js'
-import { buildContextualClarifications } from './ask-clarify.js'
+import { buildContextualClarifications, MISSING_CONDITION_QUESTIONS } from './ask-clarify.js'
 import { analogicalActions, cardApplies, choosePrinciples, transferredRisks } from './brain-candidates.js'
 import { redactAnalogicalSpecifics } from './brain-claims.js'
 import { analogicalDraft, createEvidenceResolver } from './brain-evidence.js'
@@ -12,7 +12,14 @@ import { composeBrainAnswer } from './brain-response.js'
 import { LOCAL_FALLBACK_MODEL_ID } from './model-gateway.js'
 
 export const MAX_BRAIN_CLARIFY_ROUNDS = 5
-const conditionLabels: Record<string, string> = { campus: '哪个校区', format: '线上还是线下' }
+const conditionLabels: Record<string, string> = {
+  campus: '哪个校区',
+  format: '线上还是线下',
+  refundStage: '是否已开课',
+  refundTask: '查退款材料、金额还是进度',
+  courseType: '课程或班型',
+  learnerGroup: '学员类型',
+}
 const safeLine = (text: string) => text.replace(/[\r\n]+/g, ' ').trim().slice(0, 320)
 const analogicalLine = (text: string) => safeLine(redactAnalogicalSpecifics(text))
 
@@ -103,9 +110,10 @@ export async function answerWithBrain(input: {
     citations: liveMatches.map(({ citationId, version }) => ({ citationId, ...(version ? { version } : {}) })),
   })
 
+  const guarded = conflict || ((highRisk || policy) && !official.length)
   const kind: NonNullable<RunAnswer['kind']> = needClarify
     ? (clarifying ? 'needs_more_info' : 'needs_verification')
-    : highRisk || (policy && !official.length) ? 'needs_verification'
+    : guarded ? 'needs_verification'
     : provisional.length ? 'insufficient' : 'answered'
   const answer: RunAnswer = {
     id: `ans_${randomUUID()}`, kind, conclusion: '', steps: [], confidence: 'low',
@@ -115,7 +123,9 @@ export async function answerWithBrain(input: {
     if (clarifying) {
       const labels = missing.map(key => conditionLabels[key] ?? key).join('、')
       answer.conclusion = '目前的信息还不足以确定适用办法，先别急着拍板。'
-      answer.followUp = labels ? `能补充一下：${labels}？` : '能说清楚当前情况和你需要决定的具体事项吗？'
+      answer.followUp = missing.length === 1 && MISSING_CONDITION_QUESTIONS[missing[0]!]
+        ? MISSING_CONDITION_QUESTIONS[missing[0]!]
+        : labels ? `能补充一下：${labels}？` : '能说清楚当前情况和你需要决定的具体事项吗？'
       const options = buildContextualClarifications({ prompt: query, missingConditions: missing })
       answer.clarifications = options.length ? options
         : [{ id: 'brain-context', label: '补充适用条件', fill: '需要补充的适用条件是：' }]
@@ -124,7 +134,7 @@ export async function answerWithBrain(input: {
       answer.conclusion = '现有信息还不足以给出确定口径，先把已核实的情况交给主管或领导确认。'
       answer.pendingLeaderConfirm = true
     }
-  } else if (highRisk || (policy && !official.length)) {
+  } else if (guarded) {
     answer.conclusion = conflict ? '现有依据口径冲突，先不要对外承诺。'
       : policy && !official.length ? '没有核实到适用的现行制度原文，不能用案例代替正式规定。'
       : '这件事先核实书面依据和审批权限，不要代为承诺。'
@@ -145,11 +155,14 @@ export async function answerWithBrain(input: {
     answer.citations = (await resolver.hydrateCitations(selected.sourceIds, 'analogy')).slice(0, 3)
       .map(({ snippet: _sourceSpecifics, ...citation }) => citation)
   } else {
-    const evidenceItems = directCitations.slice(0, 3)
-    answer.conclusion = '先按以下已核验的依据处理，再确认是否有特殊情况。'
+    const evidenceItems = (highRisk ? official : directCitations).slice(0, 3)
+    answer.conclusion = highRisk
+      ? '先按以下已核验的现行制度原文执行，涉及费用或对外口径请在操作前复核。'
+      : '先按以下已核验的依据处理，再确认是否有特殊情况。'
     answer.steps = evidenceItems.map(c => safeLine(c.snippet || c.title))
     answer.citations = evidenceItems
     answer.confidence = evidenceItems.some(c => c.kind === 'policy') ? 'high' : 'medium'
+    answer.pendingLeaderConfirm = highRisk
   }
   const nextConditions = { ...understanding.conditions }
   nextConditions.activeQuestion = (run.previousConditions?.pendingQuestion

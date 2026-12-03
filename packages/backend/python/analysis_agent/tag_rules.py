@@ -13,6 +13,7 @@ TOPIC_RULES: list[tuple[str, str]] = [
     ("改期管理", r"改期|顺延|改约|调课"),
     ("家长沟通", r"家长|安抚|话术|回复|抱怨"),
     ("优惠赠课", r"赠课|送课|优惠|折扣|减免|特批|促销|礼盒|礼包|工本费"),
+    ("退费", r"退费|退款|退课"),
     ("交接签约", r"交接|报名|签约|退费|课程包|单价|换班|换老师|换班主任"),
     ("交付排期", r"重点客户|客户交付|优先级|资源冲突|排期|探索"),
 ]
@@ -22,8 +23,25 @@ SCENE_RULES: list[tuple[str, str]] = [
     ("家长嫌慢安抚沟通", r"嫌.*慢|太麻烦|安抚|等待|催|抱怨|烦"),
     ("优惠赠课特批把关", r"赠课|优惠|折扣|特批|减免|礼盒|工本费|免费送|补偿"),
     ("交付排期冲突裁决", r"交付|资源冲突|排期|内部探索|撞档"),
-    ("顾问交接与签约核对", r"交接|报名|签约|退费|换班主任|换老师|转班"),
+    ("顾问交接与签约核对", r"交接|报名|签约|退费|退款|换班主任|换老师|转班"),
 ]
+
+SCENARIO_LABELS: dict[str, tuple[str, str]] = {
+    "refund": ("退费", "退费办理与审核"),
+    "invoice": ("开票报销", "开票与报销规范"),
+    "agreement": ("交接签约", "协议与签约管理"),
+    "transfer": ("交接签约", "转班换班管理"),
+    "trial": ("试听预约", "试听预约与改期"),
+    "payment": ("缴费到账", "缴费与订单核对"),
+    "enrollment": ("报名入班", "咨询审核与入班"),
+    "referral": ("转介绍私域", "转介绍与私域运营"),
+    "handover": ("交接签约", "顾问交接与签约核对"),
+    "teaching_supervision": ("教务督导", "教学督导与红黄线"),
+    "training": ("新人培养", "新人培养与陪练"),
+    "inventory": ("教具物资", "教具库房与盘点"),
+    "family_communication": ("家长沟通", "家长建联与异议处理"),
+    "course_service": ("课程服务", "课程体系与开班服务"),
+}
 
 ENTITY_CATALOG: list[dict[str, Any]] = [
     {
@@ -65,13 +83,25 @@ ENTITY_CATALOG: list[dict[str, Any]] = [
 ]
 
 
-def detect_topics(text: str) -> list[str]:
+def detect_topics(text: str, category: str = "", scenario: str = "") -> list[str]:
     hits = [label for label, pat in TOPIC_RULES if re.search(pat, text)]
+    if scenario and scenario in SCENARIO_LABELS:
+        topic = SCENARIO_LABELS[scenario][0]
+        if topic not in hits:
+            hits.append(topic)
+    if category.strip() and category.strip() not in hits:
+        hits.append(category.strip())
     return hits or ["通用运营"]
 
 
-def detect_scenes(text: str) -> list[str]:
+def detect_scenes(text: str, category: str = "", scenario: str = "") -> list[str]:
     hits = [label for label, pat in SCENE_RULES if re.search(pat, text)]
+    if scenario and scenario in SCENARIO_LABELS:
+        scene = SCENARIO_LABELS[scenario][1]
+        if scene not in hits:
+            hits.append(scene)
+    if not hits and category.strip():
+        hits.append(category.strip())
     return hits or ["常规咨询"]
 
 
@@ -138,10 +168,44 @@ def extract_conditions(
 
     if record.exceptions:
         exclusions.append(record.exceptions)
+    ctx = getattr(record, "context", "") or ""
+    if ctx:
+        if "format" not in conditions:
+            has_on, has_off = "线上" in ctx, "线下" in ctx
+            if has_on and not has_off:
+                conditions["format"] = "online"
+            elif has_off and not has_on:
+                conditions["format"] = "offline"
+            if conditions.get("format") and record.kind == "policy":
+                decisive.append("format")
+        if any(tok in ctx for tok in ("仅适用", "不适用", "除外")):
+            exclusions.append(ctx)
+
+    rule = getattr(record, "rule", None) or {}
+    if isinstance(rule, dict):
+        applies_when = rule.get("appliesWhen")
+        if isinstance(applies_when, dict):
+            for key, vals in applies_when.items():
+                if not isinstance(vals, list):
+                    continue
+                clean = [str(v).strip() for v in vals if str(v).strip()]
+                if clean:
+                    conditions[str(key)] = clean[0] if len(clean) == 1 else clean
+                    decisive.append(str(key))
+        for exc in rule.get("exclusions") or []:
+            if not isinstance(exc, dict) or not exc:
+                continue
+            parts = []
+            for key, vals in exc.items():
+                if isinstance(vals, list) and vals:
+                    parts.append(f"{key}={'/'.join(str(v).strip() for v in vals)}")
+                    decisive.append(str(key))
+            if parts:
+                exclusions.append(f"例外排除：{' 且 '.join(parts)}")
     if "非官方活动期" in full_text or "仅适用于" in full_text:
         exclusions.append("常态常规月度无官方活动批文不适用活动特批")
 
-    return conditions, exclusions, list(dict.fromkeys(decisive))
+    return conditions, list(dict.fromkeys(exclusions)), list(dict.fromkeys(decisive))
 
 
 def detect_entities_in_text(text: str) -> list[dict[str, Any]]:

@@ -11,24 +11,60 @@ from .tag_rules import detect_risks
 from .whisper_engine import find_conflicts, high_risk_or_policy
 
 
+def _norm(value: object) -> str:
+    return str(value).strip().casefold()
+
+
+def card_rule_exclusions(card: BrainCard, graph: KnowledgeGraph) -> list[dict[str, list[str]]]:
+    """Read structured rule exclusions from kb_anchors so runtime filtering matches KnowledgeService."""
+    out: list[dict[str, list[str]]] = []
+    for cid in card.kb_citation_ids:
+        rule = graph.kb_anchors.get(cid, {}).get("rule")
+        if not isinstance(rule, dict):
+            continue
+        for exc in rule.get("exclusions") or []:
+            if isinstance(exc, dict) and exc:
+                out.append({str(k): [str(v) for v in vals] for k, vals in exc.items() if isinstance(vals, list)})
+    return out
+
+
 def scope_missing(card: BrainCard, conditions: dict[str, str], *, context: frozenset[str] = frozenset(),
-                  ) -> set[str] | None:
-    """None means a known condition disagrees; a set reports only missing conditions."""
+                  exclusions: list[dict[str, list[str]]] | None = None) -> set[str] | None:
+    """None means a known condition disagrees or triggers an exclusion; a set reports missing conditions."""
     missing = {key for key in card.decisive_conditions if key not in context and not conditions.get(key)}
     for key, expected in card.conditions.items():
         if key in context or expected in ("all", "any", "unknown", None):
             continue
         known = conditions.get(key)
-        allowed = expected if isinstance(expected, list) else [expected]
+        allowed = [_norm(x) for x in (expected if isinstance(expected, list) else [expected])]
         if not known:
             missing.add(key)
-        elif known not in allowed:
+        elif _norm(known) not in allowed:
             return None
+    for exc in exclusions or ():
+        if not exc:
+            continue
+        exc_missing: set[str] = set()
+        disagreed = False
+        for key, vals in exc.items():
+            known = conditions.get(key)
+            if not known:
+                exc_missing.add(key)
+            elif _norm(known) not in {_norm(v) for v in vals}:
+                disagreed = True
+                break
+        if disagreed:
+            continue
+        if not exc_missing:
+            return None
+        missing.update(exc_missing)
     return missing
 
 
-def _matches_conditions(card: BrainCard, conditions: dict[str, str]) -> bool:
-    return scope_missing(card, conditions) == set()
+def _matches_conditions(
+    card: BrainCard, conditions: dict[str, str], exclusions: list[dict[str, list[str]]] | None = None,
+) -> bool:
+    return scope_missing(card, conditions, exclusions=exclusions) == set()
 
 
 def case_context_conditions(card: BrainCard, graph: KnowledgeGraph) -> frozenset[str]:
@@ -63,7 +99,8 @@ def visible_graph(
         c for c in graph.cards if c.status == "confirmed" and (privileged or c.tags.visibility == "public")
         and (eligible_ids is None or c.id in eligible_ids)
         and not (not privileged and legacy_synthesis and _looks_synthesized(c))
-        and (conditions is None or c.card_type in ("skill", "style", "entity") or _matches_conditions(c, conditions))
+        and (conditions is None or c.card_type in ("skill", "style", "entity")
+             or _matches_conditions(c, conditions, card_rule_exclusions(c, graph)))
     ]
     active = {c.id for c in cards}
     nodes = [

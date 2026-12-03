@@ -7,11 +7,34 @@ from typing import Any
 
 from .graph_scoring import RISK_COSINE, rank_score, score_cards, select_seeds
 from .models import GraphEdge, KnowledgeGraph
-from .runtime_view import case_context_conditions, scope_missing, visible_graph
+from .runtime_view import card_rule_exclusions, case_context_conditions, scope_missing, visible_graph
 from .tag_rules import detect_risks
 
 GUARDRAIL_RELATIONS = frozenset({"EXCEPTION_OF", "CONFLICTS", "SUPERSEDES"})
 HIGH_RISK_FLAGS = frozenset({"money", "personnel", "external_commitment", "irreversible"})
+
+
+def _norm(value: object) -> str:
+    return str(value).strip().casefold()
+
+
+def _anchor_allowed(ref: str, anchors: dict[str, dict[str, Any]], known: dict[str, str]) -> bool:
+    anchor = anchors.get(ref)
+    if not anchor or anchor.get("visibility") != "public":
+        return False
+    rule = anchor.get("rule")
+    if not isinstance(rule, dict):
+        return True
+    for key, vals in (rule.get("appliesWhen") or {}).items():
+        if key in known and isinstance(vals, list) and vals:
+            if _norm(known[key]) not in {_norm(v) for v in vals}:
+                return False
+    for exc in rule.get("exclusions") or []:
+        if isinstance(exc, dict) and exc and all(
+            k in known and _norm(known[k]) in {_norm(v) for v in (vs or [])} for k, vs in exc.items()
+        ):
+            return False
+    return True
 
 
 def is_context_precedent(card: dict[str, Any]) -> bool:
@@ -58,14 +81,20 @@ def query_graph(
     known = conditions or {}
     visible = visible_graph(graph, viewer_role)
     scores, matched_archetypes = score_cards(visible.cards, (query_text or "").strip(), query_vector, card_vectors)
-    scoped = {card.id: scope_missing(card, known) for card in visible.cards}
+    scoped = {card.id: scope_missing(card, known, exclusions=card_rule_exclusions(card, visible))
+              for card in visible.cards}
     eligible = {cid for cid, missing in scoped.items() if missing == set()}
     graph = visible_graph(visible, viewer_role, eligible_ids=eligible)
     seeds, direct_seeds = select_seeds(graph.cards, scores, seed_ids)
     contextual: dict[str, frozenset[str]] = {}
     if not direct_seeds:
         contextual = {card.id: case_context_conditions(card, visible) for card in visible.cards}
-        scoped = {card.id: scope_missing(card, known, context=contextual[card.id]) for card in visible.cards}
+        scoped = {
+            card.id: scope_missing(
+                card, known, context=contextual[card.id], exclusions=card_rule_exclusions(card, visible),
+            )
+            for card in visible.cards
+        }
         eligible = {cid for cid, missing in scoped.items() if missing == set()}
         graph = visible_graph(visible, viewer_role, eligible_ids=eligible)
         seeds, _ = select_seeds(graph.cards, scores, seed_ids)
@@ -142,8 +171,13 @@ def query_graph(
                 private_cards.append(item)
             continue
         (matched_skills if card.card_type == "skill" else matched_cards).append(item)
-        citations.update(dict.fromkeys(ref for ref in card.kb_citation_ids
-                                       if graph.kb_anchors.get(ref, {}).get("visibility") == "public"))
+        if match_mode == "direct" and card.card_type in ("skill", "style", "framework"):
+            continue
+        if match_mode == "direct" and cid.startswith(("SELF-ARCH-", "FW-ARCH-")):
+            continue
+        citations.update(dict.fromkeys(
+            ref for ref in card.kb_citation_ids if _anchor_allowed(ref, graph.kb_anchors, known)
+        ))
 
     query_risks = detect_risks(query_text or "")
     risks = dict.fromkeys(query_risks)

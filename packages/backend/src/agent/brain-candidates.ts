@@ -4,14 +4,16 @@ import { redactAnalogicalSpecifics } from './brain-claims.js'
 export const isPrinciple = (card: BrainCard) => card.card_type === 'judgment' || card.card_type === 'framework'
 export const isPrecedent = (card: BrainCard) => card.card_type === 'case_summary' || card.card_type === 'policy_rule'
 
+const norm = (value: string) => value.normalize('NFKC').trim().toLowerCase()
+
 export function cardApplies(card: BrainCard, known: Record<string, string | undefined>, analogical = false) {
   const context = new Set<string>(analogical && card.card_type === 'case_summary' ? card.case_context_conditions : [])
   return (card.decisive_conditions ?? []).every(key => context.has(key) || Boolean(known[key]))
     && Object.entries(card.conditions ?? {}).every(([key, expected]) => context.has(key)
       || expected === undefined || expected === null
       || expected === 'any' || expected === 'all' || expected === 'unknown'
-      || (typeof expected === 'string' && known[key] === expected)
-      || (Array.isArray(expected) && known[key] !== undefined && expected.includes(known[key])))
+      || (typeof expected === 'string' && known[key] !== undefined && norm(known[key]!) === norm(expected))
+      || (Array.isArray(expected) && known[key] !== undefined && expected.some(v => norm(String(v)) === norm(known[key]!))))
 }
 
 export const isAnalogicalSeed = (card: BrainCard) => card.match_score?.hop === 0

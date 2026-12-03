@@ -64,7 +64,7 @@ def build_framework_cards(
     promo_members = [
         c for c in non_entities
         if "优惠赠课特批把关" in c.tags.scenes
-        or any(r.relation_type == "CONFLICTS" for r in c.relations)
+        or ("合同外权益与费用让渡" in c.tags.archetypes and any(r.relation_type == "CONFLICTS" for r in c.relations))
     ]
     if promo_members:
         frameworks.append(

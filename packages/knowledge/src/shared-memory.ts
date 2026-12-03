@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { isSearchablePassage } from './knowledge.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { documentCitationId, memoryCitationId, parseDocumentCitationId } from './citations.js'
 import {
@@ -70,9 +71,11 @@ const sourceState = `
   SELECT 1 FROM knowledge_memory_sources s
   JOIN knowledge_passages p ON p.row_id = s.source_passage_id
   JOIN knowledge_documents d ON d.document_id = p.document_id AND d.version = p.version
+  LEFT JOIN knowledge_passage_rules r ON r.passage_row_id = p.row_id
   WHERE s.revision_id = m.row_id
 `
-const invalidSource = `${sourceState} AND (d.withdrawn = 1 OR d.status <> 'reviewed')`
+const invalidSource = `${sourceState} AND (d.withdrawn = 1 OR d.status <> 'reviewed' OR d.published = 0
+  OR (m.visibility = 'public' AND r.visibility = 'private'))`
 const replacedPolicy = `${sourceState} AND d.kind = 'policy' AND d.active = 0`
 
 type MemoryRow = {
@@ -302,9 +305,9 @@ export class SharedMemoryStore {
   private sourcePassageId(citationId: string) {
     const locator = parseDocumentCitationId(citationId)
     const row = locator && this.db.prepare(`
-      SELECT row_id FROM knowledge_passages WHERE document_id = ? AND version = ? AND passage_id = ?
+      SELECT row_id, text FROM knowledge_passages WHERE document_id = ? AND version = ? AND passage_id = ?
     `).get(...locator)
-    if (typeof row?.row_id !== 'number' && typeof row?.row_id !== 'bigint') {
+    if ((typeof row?.row_id !== 'number' && typeof row?.row_id !== 'bigint') || !isSearchablePassage(row.text as string)) {
       throw new KnowledgeWriteError('invalid_source', '找不到引用的资料段落。')
     }
     return row.row_id

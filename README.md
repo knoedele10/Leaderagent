@@ -31,7 +31,7 @@ Leaderagent/
 | 角色 | 独占写入范围 | 关键协作约定 |
 | --- | --- | --- |
 | **知识库负责人** | `packages/knowledge/` | 独立维护 `.data/knowledge.sqlite`；对外仅通过 `src/index.ts` 导出；接口暂不定死，可随时从 FTS5 切片演进为卡片 + 标签 + 图谱 + 条件闸门 |
-| **后端负责人** | `packages/backend/`、`packages/shared/` | 负责登录注册（`employee` / `leader` / `admin`）、对话与深聊 SSE 流、复盘持久化；通过 `knowledge-adapter/port.ts` 与 `mock.ts` 先行支撑前端联调，后期单文件接入真实知识库 |
+| **后端负责人** | `packages/backend/`、`packages/shared/` | 负责登录注册（`employee` / `leader` / `admin`）、对话与深聊 SSE 流、复盘持久化；通过 `knowledge-adapter/port.ts` 接入演示适配器或真实知识库，正式试用用 `/api/ready` 核对固定引用 |
 | **前端负责人** | `packages/frontend/` | 仅消费 `@leader/shared` 契约与后端 `/api/*` 接口，严禁直接耦合知识库底层表结构 |
 
 ---
@@ -61,7 +61,7 @@ npm test          # 运行 @leader/knowledge 与 @leader/backend 的自动化测
 # 启动后端引导服务（默认监听 http://127.0.0.1:3001，健康检查 GET /api/health）
 npm run dev -w @leader/backend
 
-# 向独立知识库 .data/knowledge.sqlite 导入 Markdown 资料
+# 暂存 Markdown 资料。正式发布与回滚命令见运行手册
 npm run knowledge:import -- ./path/to/doc.md
 
 # 单独运行知识库单测（在内存库中执行，不污染 .data/）

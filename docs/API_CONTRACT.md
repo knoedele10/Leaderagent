@@ -36,7 +36,7 @@
 
 | 方法与路径 | 权限 | 请求体 | 成功响应 | 说明 |
 | --- | --- | --- | --- | --- |
-| `GET /api/health` | 公开 | — | `{ ok, service, knowledgeMode, workbenchDb, agentReady }` | 服务存活与运行模式自检 |
+| `GET /api/health` | 公开 | — | `{ ok, service, knowledgeMode, agentReady, knowledgeReady, knowledgeReason? }` | 服务存活与运行模式自检 |
 | `GET /api/auth/me` | 已登录 | — | `{ user: AuthUser }` | 恢复登录态；未登录返回 `401` |
 | `POST /api/auth/login` | 公开 | `LoginRequest` | `{ user: AuthUser }` | 校验账号密码并下发会话 Cookie |
 | `POST /api/auth/register` | 公开 | `RegisterRequest` | `{ user: AuthUser }` | 自助注册固定为 `employee`，禁止自选高权限角色 |
@@ -105,7 +105,7 @@
 
 ## 七、后端 ↔ 知识库内部适配边界
 
-后端通过 [port.ts](../packages/backend/src/knowledge-adapter/port.ts) 中的 `KnowledgePort` 与知识库解耦，目前先由 [mock.ts](../packages/backend/src/knowledge-adapter/mock.ts) 支撑前后端联调：
+后端通过 [port.ts](../packages/backend/src/knowledge-adapter/port.ts) 中的 `KnowledgePort` 与知识库解耦，演示模式使用 [mock.ts](../packages/backend/src/knowledge-adapter/mock.ts)，正式模式通过 `KNOWLEDGE_MODE=service` 接入 `KnowledgeService`：
 
 - `retrieve({ viewer, query, conditions? })`：透传 `{ userId, role }`，返回前端可展示的 `citations`（以及仅向 `leader` 返回的 `leaderTrace`）。
 - `preview(viewer, citationId)`：按角色校验 `private` 与撤回状态，分别返回 `ok` / `forbidden` / `not_found`。
@@ -116,7 +116,7 @@
 
 | 方法 | 输入 | 返回 |
 | --- | --- | --- |
-| `retrieve` | `{ viewer, query, conditions?, purpose? }`，条件支持 `campus`、`format` | `{ documents, memories, matchStatus, missingConditions, evidence? }`。命中项带引用 ID、类别、可见性和文本，私密经验仅领导可见。 |
+| `retrieve` | `{ viewer, query, conditions?, purpose?, scenario?, task? }`。条件支持 `campus`、`format`、`courseType`、`learnerGroup`、`refundStage` | `{ documents, memories, matchStatus, missingConditions, evidence? }`。命中项带引用 ID、类别、可见性和文本，私密经验仅领导可见。 |
 | `preview` | `(viewer, citationId)` | `ok` 与详情、`forbidden` 或 `not_found`。经验详情带适用条件、例外和出处。 |
 | `saveMemoryDraft` | `{ actor, requestId, memoryId?, expectedRevision?, kind, title, conclusion, sourceCitationIds, applicability?, exceptions?, scope?, visibility }` | `{ memoryId, revision, status: 'draft' }` |
 | `publishMemory` | `{ actor, requestId, memoryId, revision }` | `{ memoryId, revision, status: 'published', citationId }` |
@@ -135,9 +135,26 @@
 | 用途 | 返回的依据 |
 | --- | --- |
 | `policy` | 当前有效且已审核的制度资料。 |
-| `case` | 已审核的案例资料，以及有权查看的已发布共享案例。优先返回资料库案例，剩余名额补共享案例。两种来源合计最多 6 条。 |
-| `mixed` | 制度和案例独立检索，各最多 6 条。制度排在案例资料前，共享案例仍在 `memories` 中。 |
+| `fact` | 审核发布的事实类资料。 |
+| `case` | 审核发布的案例和有权查看的共享案例。优先返回资料库案例，剩余名额补共享案例。最多 6 条。 |
+| `mixed` | 制度、事实、案例独立检索，各最多 6 条。共享案例仍在 `memories` 中。 |
 
-仅显式指定用途时返回 `evidence`，按请求的类别包含 `policy`、`case` 或两者。每类的 `status` 为 `candidates`、`missing_conditions` 或 `no_match`。缺少适用条件且没有可用候选时，该类状态带上 `missingConditions`。顶层 `missingConditions` 汇总尚缺条件的类别，`matchStatus` 表示本轮是否找到任一类候选。
+仅显式指定用途时返回 `evidence`，按请求的类别包含 `policy`、`fact`、`case` 单类或组合。每类的 `status` 为 `candidates`、`missing_conditions`、`no_match` 或 `conflict`。缺少适用条件且没有可用候选时，该类状态带上 `missingConditions`。顶层 `missingConditions` 汇总尚缺条件的类别，`matchStatus` 表示本轮是否找到任一类候选。
 
 例如混合查找可以同时返回 `policy: { status: 'no_match' }` 和 `case: { status: 'candidates' }`。这表示可以提供案例参考，办理结论仍缺制度依据。后端接入时保留各类状态。
+
+## 九、首版知识库联调
+
+| 方法与路径 | 权限 | 结果 |
+| --- | --- | --- |
+| `GET /api/ready` | 公开 | `200` 表示正式知识库的预期引用可查、可预览。`503` 携带 `reason`。模拟模式、空库、验收文件未配置或预期引用缺失都有独立的原因。 |
+| `GET /api/knowledge/catalog` | 已登录 | `{ documents, scenarios }`。目录含业务板块、资料版本和类型。场景含事项、可见条款引用、适用条件及例外。 |
+| `GET /api/me/answer-preference` | 本人 | `{ style }`。可选 `brief` 和 `steps`，默认 `steps`。 |
+| `PUT /api/me/answer-preference` | 本人 | 同上，保存当前登录账号的呈现偏好。事实和制度依据保持同一套规则。 |
+| `POST /api/knowledge/shared-memory/drafts` | 领导 | 提交经验草稿，字段见 `saveMemoryDraft`。操作者由会话提供，提交方不能指定其他操作者。 |
+| `POST /api/knowledge/shared-memory/:id/publish` | 领导 | `{ requestId, revision }`，审核后发布指定草稿。 |
+| `POST /api/knowledge/shared-memory/:id/withdraw` | 领导 | `{ requestId, expectedRevision, reason }`，撤回已发布版本。 |
+
+`RunAnswer.kind` 解释处理结果。现行依据充分时返回 `answered`。缺少决定性条件时返回 `needs_more_info`。无可用依据时返回 `insufficient`。遇到规则冲突，或当前无法核对订单、支付、退款进度等实际状态时，返回 `needs_verification` 并给出核实渠道。接入受授权的业务查询实现后，明确记录号及当前账号传给该实现，查到的状态直接用于答复。问候返回 `conversation`。
+
+正式检索附带来源版本、原文及可用的上级条款上下文。管理员诊断保留业务分流、知识库模式、候选数、排除原因、耗时和公开引用版本，私密资料不进入公开跟踪。当前深聊素材可先整理为有出处的资料，再通过审核接口发布经验。新仓中的深聊对话与自动提炼页面仍有待联调。

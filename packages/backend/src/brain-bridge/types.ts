@@ -61,6 +61,8 @@ export interface BrainBridge {
   resolveWhisper(input: { whisperId: string; decision: BrainWhisperDecision; leaderId: string; note: string }):
     Promise<BrainReply<{ cardId: string }>>
   compile(): Promise<BrainReply<true>>
+  build?(input?: { dbPath?: string; mode?: 'rule' | 'auto'; fallbackToPilot?: boolean }):
+    Promise<BrainReply<{ sourceMode: string }>>
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

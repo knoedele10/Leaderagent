@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AccountStatus, AuthUser, UserRole } from '@leader/shared'
 import { hashPassword } from '../auth/index.js'
 import { MAX_MATERIAL_BYTES, type BrainBridge, type BrainMaterialKind } from '../brain-bridge/index.js'
+import type { KnowledgeSyncOutcome, LiveKnowledgeRuntime } from '../knowledge-adapter/live-knowledge.js'
 import type { WorkbenchStore } from '../store/index.js'
 import type { StoredMaterial, OpsStore } from '../store/ops-store.js'
 import { boundedText, conflict, invalid, missing, offline, readMaterial, readOpsJson, segment, sendOps } from './ops-http.js'
@@ -18,7 +19,12 @@ function materialText(payload: Record<string, unknown>): string {
 }
 const publicMaterial = ({ sourceId: _internal, error, ...item }: StoredMaterial) => ({ ...item, ...(error ? { error } : {}) })
 
-export function createAdminRoutes({ store, ops, brain }: { store: WorkbenchStore; ops: OpsStore; brain: BrainBridge }) {
+export function createAdminRoutes({
+  store, ops, brain, liveKnowledge, syncKnowledge,
+}: {
+  store: WorkbenchStore; ops: OpsStore; brain: BrainBridge
+  liveKnowledge?: LiveKnowledgeRuntime; syncKnowledge?: () => Promise<KnowledgeSyncOutcome>
+}) {
   async function process(record: StoredMaterial, text?: string) {
     if (!ops.claimMaterial(record.id)) return conflict('素材正在处理或已处理。')
     try {
@@ -88,6 +94,27 @@ export function createAdminRoutes({ store, ops, brain }: { store: WorkbenchStore
       if (typeof kind !== 'string' || !Object.hasOwn(mapping, kind)) return invalid('素材类型无效。')
       const sourceId = boundedText(body.sourceId, 100)
       if (sourceId && !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(sourceId)) return invalid('来源 ID 不是有效标识。')
+      if (!Array.isArray(body.entries) && liveKnowledge && liveKnowledge.dbPath !== ':memory:'
+        && liveKnowledge.hasKnowledgeFrontmatter(text)) {
+        let imported
+        try {
+          imported = liveKnowledge.tryImportMarkdown(text)
+        } catch (error) {
+          return invalid(error instanceof Error ? error.message : '知识库文档头格式无效。')
+        }
+        if (imported) {
+          const id = `mat_${randomUUID()}`
+          ops.addMaterial({ id, kind, name, sourceId: sourceId || `${imported.documentId}@${imported.version}`, actor: actor.id })
+          ops.claimMaterial(id)
+          const outcome = syncKnowledge ? await syncKnowledge() : 'unchanged'
+          if (outcome === 'failed') {
+            ops.finishMaterial(id, null, '已写入正式知识库，但分析大脑同步失败，请稍后重试。')
+          } else {
+            ops.finishMaterial(id, { card_ids: [`${imported.documentId}@${imported.version}`], whisper_ids: [] })
+          }
+          return sendOps(res, 201, publicMaterial(ops.material(id)!))
+        }
+      }
       const id = `mat_${randomUUID()}`
       ops.addMaterial({ id, kind, name, sourceId, actor: actor.id })
       return sendOps(res, 201, await process(ops.material(id)!, text))

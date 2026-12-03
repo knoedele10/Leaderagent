@@ -96,5 +96,18 @@ export function createBrainBridge(options: {
       if (!res.ok) return res
       return isRecord(res.value) && res.value.ok === true ? { ok: true, value: true } : invalid
     },
+    async build(input = {}) {
+      const res = await call({
+        action: 'build',
+        out_dir: brainDir,
+        ...(input.dbPath ? { db_path: input.dbPath } : {}),
+        mode: input.mode ?? 'rule',
+        fallback_to_pilot: input.fallbackToPilot ?? true,
+      })
+      if (!res.ok) return res
+      return isRecord(res.value) && typeof res.value.source_mode === 'string'
+        ? { ok: true, value: { sourceMode: res.value.source_mode } }
+        : invalid
+    },
   }
 }

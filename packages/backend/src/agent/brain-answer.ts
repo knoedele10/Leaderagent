@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { CitationItem, RunAnswer } from '@leader/shared'
+import type { CitationDetail, CitationItem, RunAnswer } from '@leader/shared'
 import type { BrainCard, BrainQuery } from '../brain-bridge/index.js'
 import type { AskPipelineInput, AskPipelineOutput } from './ask-pipeline.js'
 import type { UnderstandResult } from './understand.js'
@@ -13,6 +13,35 @@ export const MAX_BRAIN_CLARIFY_ROUNDS = 5
 const conditionLabels: Record<string, string> = { campus: '哪个校区', format: '线上还是线下' }
 const safeLine = (text: string) => text.replace(/[\r\n]+/g, ' ').trim().slice(0, 320)
 const analogicalLine = (text: string) => safeLine(redactAnalogicalSpecifics(text))
+
+function detailToCitation(detail: CitationDetail): CitationItem {
+  const { content, highlights: _h, statusLabel: _s, updatedAt: _u, ...rest } = detail
+  return { ...rest, ...(rest.snippet !== undefined ? { snippet: rest.snippet } : content ? { snippet: content.slice(0, 480) } : {}) }
+}
+
+async function hydrateCitations(
+  run: AskPipelineInput, existing: CitationItem[], candidateIds: string[], policy: boolean,
+): Promise<CitationItem[]> {
+  const byId = new Map(existing.map(item => [item.citationId, item]))
+  const viewer = run.viewer.role === 'admin' ? { ...run.viewer, role: 'employee' as const } : run.viewer
+  const out: CitationItem[] = []
+  const seen = new Set<string>()
+  for (const id of candidateIds) {
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const cached = byId.get(id)
+    if (cached) {
+      if (cached.visibility === 'public' && (!policy || cached.kind === 'policy')) out.push(cached)
+    } else {
+      const res = await run.knowledge.preview(viewer, id).catch(() => ({ status: 'not_found' as const }))
+      if (res.status === 'ok' && res.detail.visibility === 'public' && (!policy || res.detail.kind === 'policy')) {
+        out.push(detailToCitation(res.detail))
+      }
+    }
+    if (out.length >= 3) break
+  }
+  return out
+}
 
 function choosePrinciples(brain: BrainQuery, known: Record<string, string | undefined>) {
   return brain.matched_cards.filter(card => card.tags.visibility === 'public'
@@ -52,15 +81,16 @@ export async function answerWithBrain(input: {
   await run.onTrace('gating')
   const policy = understanding.requiresOfficialPolicy
   const official = knowledge.citations.filter(c => c.visibility === 'public' && c.kind === 'policy')
-  const anchorIds = new Set(brain.kb_citation_ids)
   const publicCitations = knowledge.citations.filter(c => c.visibility === 'public' && (!policy || c.kind === 'policy'))
-  const matchingCitations = publicCitations.filter(c => anchorIds.has(c.citationId))
+  const matchingCitations = await hydrateCitations(run, publicCitations, brain.kb_citation_ids, policy)
   const conflict = Boolean(knowledge.conflictDetected) || brain.guardrail_alerts.some(edge => edge.edge_type === 'CONFLICTS')
   const flags = [...new Set([...understanding.riskFlags, ...brain.detected_risks])]
   const highRisk = conflict || flags.length > 0
   const principles = choosePrinciples(brain, understanding.conditions)
+  const directCitations = publicCitations.length ? publicCitations
+    : (!policy && brain.match_mode === 'direct' ? matchingCitations : [])
   const analogical = !policy && (brain.match_mode === 'analogical' || (brain.match_mode === 'direct'
-    && !publicCitations.length && principles.some(card => card.id.startsWith('LOCAL-'))))
+    && !directCitations.length && principles.some(card => card.id.startsWith('LOCAL-'))))
   const evidence = knowledge.evidence?.policy
   const caseEvidence = knowledge.evidence?.case
   const allowAnalogy = analogical && principles.length > 0 && !highRisk
@@ -69,11 +99,11 @@ export async function answerWithBrain(input: {
   const missing = [...new Set([...(knowledge.missingConditions ?? []).filter(key => !allowAnalogy || !scopedMissing.includes(key)),
     ...brain.missing_conditions ?? [], ...(!allowAnalogy ? scopedMissing : []), ...(!policy ? caseMissing : [])])]
   const provisional = !policy && !highRisk && !understanding.isUnderspecified && !missing.length
-    && !publicCitations.length && !allowAnalogy
+    && !directCitations.length && !allowAnalogy
     ? [...new Set(brain.provisional_references.filter(ref => ref.visibility === 'public')
       .map(ref => analogicalLine(ref.statement)).filter(Boolean))].slice(0, 2) : []
   const needClarify = !conflict && (missing.length > 0 || understanding.isUnderspecified
-    || (!policy && !highRisk && !publicCitations.length && !allowAnalogy && !provisional.length))
+    || (!policy && !highRisk && !directCitations.length && !allowAnalogy && !provisional.length))
   const clarifying = needClarify && rounds < MAX_BRAIN_CLARIFY_ROUNDS
   const answer: RunAnswer = { id: `ans_${randomUUID()}`, conclusion: '', steps: [], confidence: 'low',
     citations: [], pendingLeaderConfirm: false, riskFlags: flags }
@@ -108,7 +138,7 @@ export async function answerWithBrain(input: {
     answer.confidence = 'medium'
     answer.citations = matchingCitations.slice(0, 3)
   } else {
-    const evidenceItems: CitationItem[] = (policy ? official : publicCitations).slice(0, 3)
+    const evidenceItems: CitationItem[] = (policy ? official : directCitations).slice(0, 3)
     answer.conclusion = '先按以下已核验的依据处理，再确认是否有特殊情况。'
     answer.steps = evidenceItems.map(c => safeLine(c.snippet || c.title))
     answer.citations = evidenceItems

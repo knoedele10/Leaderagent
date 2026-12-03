@@ -1,8 +1,10 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { dirname, join, resolve } from 'node:path'
 import type { LoginRequest, RegisterRequest } from '@leader/shared'
 import { createAgentRuntime, type AgentRuntime, type ModelGateway } from './agent/index.js'
 import { AuthService, buildClearSessionCookie, buildSessionCookie } from './auth/index.js'
 import { createBrainBridge, type BrainBridge } from './brain-bridge/index.js'
+import { attachBrainKnowledgeSync, openLiveKnowledge } from './knowledge-adapter/live-knowledge.js'
 import { createMockKnowledgePort } from './knowledge-adapter/mock.js'
 import type { KnowledgePort } from './knowledge-adapter/port.js'
 import { RunService } from './run-service.js'
@@ -17,6 +19,7 @@ import { runRoutes } from './routes/run-routes.js'
 
 export interface WorkbenchAppOptions {
   dbPath?: string
+  knowledgeDbPath?: string
   knowledge?: KnowledgePort
   knowledgeMode?: 'mock' | 'service'
   gateway?: ModelGateway
@@ -55,11 +58,23 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     auth.seedDefaultAccounts()
   }
 
-  const knowledge = options.knowledge ?? createMockKnowledgePort()
-  const knowledgeMode = options.knowledgeMode ?? (options.knowledge ? 'service' : 'mock')
-  const brain = options.brain ?? createBrainBridge(dbPath === ':memory:' ? { enabled: false } : {})
+  const useLiveKnowledge = !options.knowledge && (
+    options.knowledgeMode === 'service'
+    || options.knowledgeDbPath !== undefined
+    || (dbPath !== ':memory:' && process.env.WORKBENCH_KNOWLEDGE_MODE !== 'mock')
+  )
+  const resolvedKnowledgeDb = options.knowledgeDbPath
+    ?? process.env.KNOWLEDGE_DB_PATH
+    ?? (dbPath === ':memory:' ? ':memory:' : join(dirname(resolve(dbPath)), 'knowledge.sqlite'))
+  const liveKnowledge = useLiveKnowledge ? openLiveKnowledge(resolvedKnowledgeDb) : undefined
+  const knowledge = options.knowledge ?? liveKnowledge?.port ?? createMockKnowledgePort()
+  const knowledgeMode = options.knowledgeMode ?? (options.knowledge || liveKnowledge ? 'service' : 'mock')
+  const rawBrain = options.brain ?? createBrainBridge(dbPath === ':memory:' ? { enabled: false } : {})
+  const { brain, sync: syncKnowledge } = liveKnowledge
+    ? attachBrainKnowledgeSync(rawBrain, liveKnowledge)
+    : { brain: rawBrain, sync: undefined }
   const ops = new OpsStore(store.db)
-  const adminRoutes = createAdminRoutes({ store, ops, brain })
+  const adminRoutes = createAdminRoutes({ store, ops, brain, liveKnowledge, syncKnowledge })
   const reviewRoutes = createReviewRoutes(ops, brain)
   const agent = options.agent ?? createAgentRuntime({ knowledge, brain, gateway: options.gateway })
   const runService = new RunService(store, agent, {
@@ -215,6 +230,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
         stream.close()
       }
       await runService.shutdown()
+      liveKnowledge?.close()
       store.close()
     },
   }

@@ -1,293 +1,176 @@
-"""Hybrid literal + archetype + semantic graph query with analogical guidance."""
+"""Hybrid graph retrieval with hop-aware scores and source-separated guidance."""
 
 from __future__ import annotations
 
 from collections import defaultdict, deque
-import re
 from typing import Any
 
-from .archetypes import detect_archetypes
-from .models import BrainCard, GraphEdge, KnowledgeGraph
-from .runtime_view import visible_graph
-from .semantic_index import cosine_similarity
+from .graph_scoring import RISK_COSINE, rank_score, score_cards, select_seeds
+from .models import GraphEdge, KnowledgeGraph
+from .runtime_view import case_context_conditions, scope_missing, visible_graph
 from .tag_rules import detect_risks
 
 GUARDRAIL_RELATIONS = frozenset({"EXCEPTION_OF", "CONFLICTS", "SUPERSEDES"})
 HIGH_RISK_FLAGS = frozenset({"money", "personnel", "external_commitment", "irreversible"})
-GENERIC_NOISE_BIGRAMS = frozenset(
-    {
-        "家长", "客户", "学员", "老师", "顾问", "员工", "领导", "主管", "同事", "我们",
-        "怎么", "么回", "如何", "怎样", "什么", "可以", "能不", "不能", "应该", "问题",
-        "情况", "这个", "那个", "非常", "有点", "今天", "明天", "最近", "准备", "打算",
-        "已经", "需要", "是否", "处理", "回复", "一下", "一点", "觉得", "抱怨", "现在",
-        "方面", "规定", "规范", "原则", "案例", "沟通", "说明", "解释", "告诉", "知道",
-    }
-)
-GENERIC_STOP_TOKENS = frozenset(
-    {"家长", "客户", "学员", "老师", "顾问", "怎么", "怎么回", "怎么办", "怎么处理"}
-)
 
 
-def _extract_concrete_bigrams(text: str) -> set[str]:
-    grams: set[str] = set()
-    for seg in re.findall(r"[\u4e00-\u9fa5]{2,}", text):
-        for idx in range(len(seg) - 1):
-            bg = seg[idx : idx + 2]
-            if bg not in GENERIC_NOISE_BIGRAMS:
-                grams.add(bg)
-    return grams
+def is_context_precedent(card: dict[str, Any]) -> bool:
+    """Only an isolated, scoped case source may travel as an analogy across sites."""
+    return (card["id"].startswith("CASE-") and card["card_type"] == "case_summary"
+            and bool(card.get("case_context_conditions")))
 
 
-def _score_card(
-    card: BrainCard,
-    query: str,
-    q_tokens: list[str],
-    q_bigrams: set[str],
-    q_archetypes: list[str],
-    query_vector: list[float] | None,
-    card_vectors: dict[str, list[float]] | None,
-) -> dict[str, float]:
-    topics = [t for t in card.tags.topics if t != "通用运营"]
-    scenes = [s for s in card.tags.scenes if s != "常规咨询"]
-    core_text = " ".join([card.title, card.statement, " ".join(card.aliases), *topics, *scenes])
-    literal = 0.0
-    for alias in card.aliases:
-        if alias in query:
-            literal += 4.5
-    for topic in topics:
-        if topic in query:
-            literal += 3.0
-    for tok in q_tokens:
-        if tok in core_text:
-            literal += 2.0
-    literal += min(12.0, len(q_bigrams & _extract_concrete_bigrams(core_text)) * 1.6)
-
-    arch_hits = len(set(q_archetypes) & set(card.tags.archetypes))
-    if arch_hits == 0:
-        arch_score = 0.0
-    elif card.id.startswith(("SELF-ARCH-", "FW-ARCH-")):
-        arch_score = arch_hits * 7.5
-    elif card.card_type in ("judgment", "framework"):
-        arch_score = arch_hits * 5.0
-    else:
-        arch_score = arch_hits * 3.0
-
-    sem_score = 0.0
-    if query_vector and card_vectors and card.id in card_vectors:
-        cos = cosine_similarity(query_vector, card_vectors[card.id])
-        if cos >= 0.52:
-            sem_score = round((cos - 0.50) * 28.0, 3)
-
-    return {
-        "literal": round(literal, 3),
-        "archetype": round(arch_score, 3),
-        "semantic": round(sem_score, 3),
-        "total": round(literal + arch_score + sem_score, 3),
-    }
-
-
-def _select_seeds(
-    graph: KnowledgeGraph,
-    card_by_id: dict[str, BrainCard],
-    query_text: str | None,
-    seed_ids: list[str] | None,
-    query_vector: list[float] | None,
-    card_vectors: dict[str, list[float]] | None,
-) -> tuple[list[str], str, list[str]]:
-    seeds = [sid for sid in (seed_ids or []) if sid in card_by_id]
-    seeds = list(dict.fromkeys(seeds))
-    if not query_text or not query_text.strip():
-        return seeds, ("direct" if seeds else "none"), []
-
-    q = query_text.strip()
-    q_tokens = [
-        t for t in re.split(r"[\s，。？！?!、,：:；;]+", q)
-        if len(t) >= 2 and t not in GENERIC_STOP_TOKENS
-    ]
-    q_bigrams = _extract_concrete_bigrams(q)
-    q_archetypes = detect_archetypes(q)
-
-    scored: list[tuple[float, float, str]] = []
-    max_concrete_literal = 0.0
-    for card in graph.cards:
-        if card.card_type == "style":
-            continue
-        bd = _score_card(card, q, q_tokens, q_bigrams, q_archetypes, query_vector, card_vectors)
-        if card.card_type in ("policy_rule", "case_summary", "entity"):
-            max_concrete_literal = max(max_concrete_literal, bd["literal"])
-        if bd["total"] >= 2.2:
-            scored.append((bd["total"], bd["literal"], card.id))
-
-    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    for _tot, _lit, cid in scored[:4]:
-        if cid not in seeds:
-            seeds.append(cid)
-
-    if not seeds:
-        return [], "none", q_archetypes
-    mode = "direct" if (max_concrete_literal >= 4.0 or bool(seed_ids)) else "analogical"
-    return seeds, mode, q_archetypes
+def _transfer_candidates(mode: str, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    mothers = [c for c in cards if c["card_type"] in ("judgment", "framework")
+               and (mode != "analogical" or c["match_score"]["total"] >= 2.2)]
+    mothers.sort(key=lambda c: not c["id"].startswith("LOCAL-"))
+    if mothers or mode != "analogical":
+        return mothers[:4]
+    return [c for c in cards if c["card_type"] in ("case_summary", "policy_rule")
+            and c["match_score"]["hop"] == 0 and c["match_score"]["total"] >= 2.2][:4]
 
 
 def _build_transfer_guidance(
-    match_mode: str,
-    matched_cards: list[dict[str, Any]],
-    matched_skills: list[dict[str, Any]],
-    kb_citation_ids: list[str],
-    kb_anchors: dict[str, dict[str, Any]],
+    match_mode: str, candidates: list[dict[str, Any]], matched_cards: list[dict[str, Any]],
+    matched_skills: list[dict[str, Any]], kb_citation_ids: list[str], kb_anchors: dict[str, dict[str, Any]],
     guardrail_alerts: list[dict[str, str]],
 ) -> dict[str, Any]:
-    principles = [
-        {"card_id": c["id"], "title": c["title"], "statement": c["statement"], "steps": c.get("steps", [])}
-        for c in matched_cards
-        if c.get("card_type") in ("judgment", "framework")
-    ]
-    boundaries: list[str] = []
-    for item in [*matched_cards, *matched_skills]:
-        bnote = str(item.get("boundary_note", "")).strip()
-        if bnote and bnote not in boundaries:
-            boundaries.append(bnote)
+    principles = [{"card_id": c["id"], "title": c["title"], "statement": c["statement"],
+                   "steps": c.get("steps", []), "card_type": c["card_type"]} for c in candidates]
+    boundaries = list(dict.fromkeys(c["boundary_note"] for c in [*matched_cards, *matched_skills]
+                                     if c.get("boundary_note")))
     if match_mode == "analogical" and not boundaries:
-        boundaries.append("允许迁移处置原则与安抚结构，严禁编造具体金额、天数或不存在的制度条文。")
-    refs = [
-        {"citation_id": cid, "title": str(kb_anchors.get(cid, {}).get("title", cid))}
-        for cid in kb_citation_ids
-    ]
+        boundaries.append("只迁移处置方法，不套用原案金额、日期、地址或条款。")
+    refs = [{"citation_id": cid, "title": str(kb_anchors.get(cid, {}).get("title", cid))} for cid in kb_citation_ids]
     return {
         "has_direct_precedent": match_mode == "direct",
         "has_conflicts": any(a["edge_type"] == "CONFLICTS" for a in guardrail_alerts),
-        "transferable_principles": principles[:4],
-        "forbidden_hallucinations": boundaries[:5],
+        "transferable_principles": principles[:4], "forbidden_hallucinations": boundaries[:5],
         "analogical_references": refs[:5],
     }
 
 
 def query_graph(
-    graph: KnowledgeGraph,
-    query_text: str | None = None,
-    seed_ids: list[str] | None = None,
-    hops: int = 2,
-    viewer_role: str = "employee",
-    query_vector: list[float] | None = None,
-    card_vectors: dict[str, list[float]] | None = None,
-    conditions: dict[str, str] | None = None,
+    graph: KnowledgeGraph, query_text: str | None = None, seed_ids: list[str] | None = None,
+    hops: int = 2, viewer_role: str = "employee", query_vector: list[float] | None = None,
+    card_vectors: dict[str, list[float]] | None = None, conditions: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Run hybrid 1-2 hop retrieval with analogical transfer & guardrail alerts."""
-    graph = visible_graph(graph, viewer_role, conditions or {})
-    card_by_id = {c.id: c for c in graph.cards}
+    known = conditions or {}
+    visible = visible_graph(graph, viewer_role)
+    scores, matched_archetypes = score_cards(visible.cards, (query_text or "").strip(), query_vector, card_vectors)
+    scoped = {card.id: scope_missing(card, known) for card in visible.cards}
+    eligible = {cid for cid, missing in scoped.items() if missing == set()}
+    graph = visible_graph(visible, viewer_role, eligible_ids=eligible)
+    seeds, direct_seeds = select_seeds(graph.cards, scores, seed_ids)
+    contextual: dict[str, frozenset[str]] = {}
+    if not direct_seeds:
+        contextual = {card.id: case_context_conditions(card, visible) for card in visible.cards}
+        scoped = {card.id: scope_missing(card, known, context=contextual[card.id]) for card in visible.cards}
+        eligible = {cid for cid, missing in scoped.items() if missing == set()}
+        graph = visible_graph(visible, viewer_role, eligible_ids=eligible)
+        seeds, _ = select_seeds(graph.cards, scores, seed_ids)
+    candidates = [card for card in visible.cards if scoped[card.id] is not None]
+    relevant, _ = select_seeds(candidates, scores, seed_ids)
+    by_id = {card.id: card for card in graph.cards}
+    substantive_ids = {card.id for card in visible.cards if card.card_type not in ("skill", "style")}
+    missing = sorted({key for cid in relevant if cid not in by_id and cid in substantive_ids
+                     for key in scoped[cid] or ()})
+    match_mode = "direct" if direct_seeds else "analogical" if seeds else "none"
+
     adj: dict[str, list[GraphEdge]] = defaultdict(list)
     for edge in graph.edges:
         adj[edge.source].append(edge)
         adj[edge.target].append(edge)
+    distances = dict.fromkeys(seeds, 0)
+    queue = deque(seeds)
+    captured: dict[tuple[str, str, str], GraphEdge] = {}
 
-    seeds, match_mode, matched_archetypes = _select_seeds(
-        graph, card_by_id, query_text, seed_ids, query_vector, card_vectors
-    )
-    visited_cards: set[str] = set(seeds)
-    queue: deque[tuple[str, int]] = deque((sid, 0) for sid in seeds)
-    collected_edges: list[GraphEdge] = []
-    seen_edges: set[tuple[str, str, str]] = set()
-
-    def record_edge(edge: GraphEdge) -> None:
-        key = (edge.source, edge.target, edge.edge_type)
-        if key not in seen_edges:
-            seen_edges.add(key)
-            collected_edges.append(edge)
+    def capture(edge: GraphEdge) -> None:
+        captured.setdefault((edge.source, edge.target, edge.edge_type), edge)
 
     while queue:
-        curr, depth = queue.popleft()
-        if depth >= hops:
+        curr = queue.popleft()
+        next_hop = distances[curr] + 1
+        if next_hop > hops:
             continue
-        for edge in adj.get(curr, []):
+        for edge in adj[curr]:
             neighbor = edge.target if edge.source == curr else edge.source
             if neighbor.startswith(("tag:", "kb:")):
-                record_edge(edge)
+                capture(edge)
                 continue
-            if neighbor not in card_by_id:
+            if neighbor not in by_id:
                 continue
-            record_edge(edge)
-            if neighbor not in visited_cards:
-                visited_cards.add(neighbor)
-                nb_card = card_by_id[neighbor]
-                is_hub = (
-                    nb_card.card_type in ("style", "skill")
-                    or neighbor.startswith(("SELF-ARCH-", "FW-ARCH-"))
-                )
-                if not is_hub:
-                    queue.append((neighbor, depth + 1))
+            capture(edge)
+            if neighbor in distances:
+                continue
+            distances[neighbor] = next_hop
+            is_hub = by_id[neighbor].card_type in ("style", "skill") or neighbor.startswith(("SELF-ARCH-", "FW-ARCH-"))
+            if not is_hub:
+                queue.append(neighbor)
 
-    guardrail_alerts: list[dict[str, str]] = []
-    for cid in list(visited_cards):
-        for edge in adj.get(cid, []):
+    guards: dict[tuple[str, str, str], dict[str, str]] = {}
+    for cid, depth in list(distances.items()):
+        for edge in adj[cid]:
             if edge.edge_type not in GUARDRAIL_RELATIONS:
                 continue
-            record_edge(edge)
             other = edge.target if edge.source == cid else edge.source
-            if other in card_by_id:
-                visited_cards.add(other)
-            guardrail_alerts.append(
-                {"edge_type": edge.edge_type, "source": edge.source, "target": edge.target, "note": edge.note}
-            )
+            if other not in by_id:
+                continue
+            if other not in distances and depth < hops:
+                distances[other] = depth + 1
+            if other in distances:
+                capture(edge)
+            guards[(edge.source, edge.target, edge.edge_type)] = {
+                "edge_type": edge.edge_type, "source": edge.source, "target": edge.target, "note": edge.note,
+            }
 
-    can_see_private = viewer_role in ("leader", "admin")
+    def sort_key(cid: str) -> tuple:
+        total, cosine = rank_score(scores[cid])
+        return distances[cid] != 0, -total, -cosine, cid
+
     matched_skills: list[dict[str, Any]] = []
     matched_cards: list[dict[str, Any]] = []
     private_cards: list[dict[str, Any]] = []
-    kb_citation_ids: list[str] = []
-
-    for cid in visited_cards:
-        card = card_by_id.get(cid)
-        if not card:
-            continue
+    citations: dict[str, None] = {}
+    for cid in sorted(distances, key=sort_key):
+        card = by_id[cid]
+        item = {**card.to_dict(), "match_score": scores[cid].serialize(distances[cid])}
+        if contextual.get(cid):
+            item["case_context_conditions"] = sorted(contextual[cid])
         if card.tags.visibility == "private":
-            if can_see_private:
-                private_cards.append(card.to_dict())
+            if viewer_role == "leader":
+                private_cards.append(item)
             continue
-        (matched_skills if card.card_type == "skill" else matched_cards).append(card.to_dict())
-        for cite_id in card.kb_citation_ids:
-            if graph.kb_anchors.get(cite_id, {}).get("visibility") == "private" and not can_see_private:
-                continue
-            if cite_id not in kb_citation_ids:
-                kb_citation_ids.append(cite_id)
+        (matched_skills if card.card_type == "skill" else matched_cards).append(item)
+        citations.update(dict.fromkeys(ref for ref in card.kb_citation_ids
+                                       if graph.kb_anchors.get(ref, {}).get("visibility") == "public"))
 
-    detected_risks = list(detect_risks(query_text or ""))
-    arch_set = set(matched_archetypes)
-    for card in [*matched_cards, *private_cards]:
-        cid = str(card.get("id", ""))
-        if cid not in seeds:
-            continue
-        card_arches = set(card.get("tags", {}).get("archetypes", []))
-        if match_mode == "direct" or cid.startswith(("SELF-ARCH-", "FW-ARCH-")) or (
-            card.get("card_type") in ("judgment", "framework") and bool(arch_set & card_arches)
-        ):
-            for rk in card.get("tags", {}).get("risks", []):
-                if rk not in detected_risks:
-                    detected_risks.append(rk)
-
-    has_conflict = any(a["edge_type"] == "CONFLICTS" for a in guardrail_alerts)
-    has_high_risk = any(rk in HIGH_RISK_FLAGS for rk in detected_risks)
-    if match_mode == "none" or has_conflict or has_high_risk:
-        rec_conf = "low"
-    elif match_mode == "analogical":
-        rec_conf = "medium"
-    else:
-        rec_conf = "high"
-
+    query_risks = detect_risks(query_text or "")
+    risks = dict.fromkeys(query_risks)
+    transfer = _transfer_candidates(match_mode, matched_cards)
+    if match_mode == "analogical":
+        for option in transfer:
+            card = by_id[option["id"]]
+            if card.card_type in ("judgment", "framework") or (scores[card.id].cosine or 0.0) >= RISK_COSINE:
+                risks.update(dict.fromkeys(card.tags.risks))
+    elif match_mode == "direct":
+        for cid in seeds:
+            risks.update(dict.fromkeys(by_id[cid].tags.risks))
+    alerts = list(guards.values())
+    blocked = any(a["edge_type"] == "CONFLICTS" for a in alerts) or bool(HIGH_RISK_FLAGS.intersection(risks))
+    confidence = "low" if blocked or match_mode == "none" else (
+        "high" if any(by_id[cid].card_type == "policy_rule" for cid in direct_seeds) else "medium"
+    )
     return {
-        "viewer_role": viewer_role,
-        "match_mode": match_mode,
-        "recommended_confidence": rec_conf,
-        "matched_archetypes": matched_archetypes,
-        "detected_risks": detected_risks,
-        "used_semantic_index": bool(query_vector and card_vectors),
-        "seed_ids": seeds,
-        "matched_skills": matched_skills,
-        "matched_cards": matched_cards,
-        "private_cards": private_cards,
-        "guardrail_alerts": guardrail_alerts,
-        "kb_citation_ids": kb_citation_ids,
+        "viewer_role": viewer_role, "match_mode": match_mode, "recommended_confidence": confidence,
+        "matched_archetypes": matched_archetypes, "detected_risks": list(risks), "query_risks": query_risks,
+        "missing_conditions": missing,
+        "used_semantic_index": any(s.cosine is not None for s in scores.values()),
+        "seed_ids": seeds, "direct_seed_ids": direct_seeds,
+        "matched_skills": matched_skills, "matched_cards": matched_cards, "private_cards": private_cards,
+        "guardrail_alerts": alerts, "kb_citation_ids": list(citations),
         "transfer_guidance": _build_transfer_guidance(
-            match_mode, matched_cards, matched_skills, kb_citation_ids, graph.kb_anchors, guardrail_alerts
+            match_mode, transfer, matched_cards, matched_skills, list(citations), graph.kb_anchors, alerts,
         ),
-        "subgraph_edges": [e.to_dict() for e in collected_edges],
+        "subgraph_edges": [edge.to_dict() for edge in captured.values()],
     }

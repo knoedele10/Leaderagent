@@ -230,6 +230,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
         stream.close()
       }
       await runService.shutdown()
+      rawBrain.close?.()
       liveKnowledge?.close()
       store.close()
     },

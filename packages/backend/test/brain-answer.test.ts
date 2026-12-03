@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { createAgentRuntime, LOCAL_FALLBACK_MODEL_ID, type TextStreamParams } from '../src/agent/index.js'
 import { createBrainBridge, type BrainQuery, type BrainRole } from '../src/brain-bridge/index.js'
 import { createMockKnowledgePort } from '../src/knowledge-adapter/mock.js'
+import type { KnowledgePort } from '../src/knowledge-adapter/port.js'
 
 const analogical: BrainQuery = {
   match_mode: 'analogical', recommended_confidence: 'medium', matched_skills: [], private_cards: [],
@@ -11,14 +12,15 @@ const analogical: BrainQuery = {
   provisional_references: [],
 }
 
-function runtimeFor(result: BrainQuery, options: { loopback?: boolean;
+function runtimeFor(result: BrainQuery, options: { loopback?: boolean; knowledge?: KnowledgePort;
   streamText?: (params: TextStreamParams) => Promise<string | null> } = {}) {
   const { loopback = false, streamText } = options
   const roles: BrainRole[] = []
   let modelCalls = 0
   let streamCalls = 0
   const bridge = createBrainBridge({ enabled: true })
-  const agent = createAgentRuntime({ knowledge: { ...createMockKnowledgePort(), async retrieve() { return { citations: [] } } },
+  const agent = createAgentRuntime({ knowledge: options.knowledge
+    ?? { ...createMockKnowledgePort(), async retrieve() { return { citations: [] } } },
     brain: { ...bridge, async query({ viewerRole }) { roles.push(viewerRole); return { ok: true, value: result } },
       async artifacts(role) { roles.push(role); return { ok: true, value: { version: 'v',
         prompt: role === 'employee' ? 'STYLE-0001: 短句先说结论' : '领导私密示例', skills: ['交接 Skill SOP'] } } } },
@@ -45,6 +47,116 @@ test('ordinary analogy uses confirmed judgment without invented citations or clo
 })
 
 const handover = '新同事刚转岗接手，两边重复核对同一份资料怎么办？'
+
+test('vector-only precedent falls back to sanitized actions but never outranks an applicable mother card', async () => {
+  const example = { ...analogical.matched_cards[0]!, id: 'CASE-ANALOGY', card_type: 'case_summary',
+    match_score: { hop: 0, cosine: 0.58, literal: 0, archetype: 0, semantic: 3.32, total: 3.32 },
+    steps: ['先到星河校区核实责任分工。', '2026 年 8 月 3 日 18:20 前反馈，原案补偿 300 元和两节课。'] }
+  const irrelevantMother = { ...analogical.matched_cards[0]!, match_score: {
+    hop: 1, cosine: .2, literal: 0, archetype: 0, semantic: 0, total: 0,
+  } }
+  const got = await runtimeFor({ ...analogical, matched_cards: [example, irrelevantMother] })
+    .agent.run({ ...request, prompt: handover })
+  assert.equal(got.answer.confidence, 'medium')
+  assert.equal(got.answer.pendingLeaderConfirm, false)
+  assert.match(got.finalText, /对应校区核实责任分工/)
+  assert.doesNotMatch(got.finalText, /星河校区|2026|18:20|300 元|两节课/)
+  const mother = await runtimeFor({ ...analogical, matched_cards: [example, ...analogical.matched_cards] })
+    .agent.run({ ...request, prompt: handover })
+  assert.match(mother.finalText, /已有记录/)
+  assert.doesNotMatch(mother.finalText, /责任分工/)
+  const guarded = await runtimeFor({ ...analogical, matched_cards: [example], detected_risks: ['money'] })
+    .agent.run({ ...request, prompt: handover })
+  assert.equal(guarded.answer.confidence, 'low')
+  assert.equal(guarded.answer.pendingLeaderConfirm, true)
+  assert.doesNotMatch(guarded.finalText, /责任分工|300 元/)
+})
+
+test('analogy only cites the precedent actually used; a historical preview cannot authorize stale guidance', async () => {
+  const current = { citationId: 'current', title: '当前原案', kind: 'case', visibility: 'public', snippet: '原案 30 元' } as const
+  const historical = { ...current, citationId: 'historical', title: '旧案仍可预览' }
+  const indirect = { ...current, citationId: 'indirect', title: '图邻居' }
+  const knowledge: KnowledgePort = {
+    async retrieve() { return { citations: [] } },
+    async preview() { return { status: 'ok', detail: { ...historical, content: historical.snippet } } },
+    async resolveForAnswer(_viewer, id) { return id === 'current' ? current : id === 'indirect' ? indirect : null },
+  }
+  const flags = { hop: 0, cosine: .62, literal: 0, archetype: 0, semantic: 4.44, total: 4.44 }
+  const staleMother = { ...analogical.matched_cards[0]!, statement: '过时雪豹流程', kb_citation_ids: ['historical'] }
+  const caseCard = { ...staleMother, id: 'CASE-NEW', card_type: 'case_summary', statement: '先核实来源表。',
+    kb_citation_ids: ['current'], match_score: flags }
+  const got = await runtimeFor({ ...analogical, matched_cards: [staleMother, caseCard],
+    kb_citation_ids: ['current', 'historical', 'indirect'] }, { knowledge }).agent.run({ ...request, prompt: handover })
+  assert.equal(got.answer.confidence, 'medium')
+  assert.match(got.finalText, /来源表/)
+  assert.doesNotMatch(got.finalText, /雪豹/)
+  assert.deepEqual(got.answer.citations.map(c => c.citationId), ['current'])
+  assert.equal(got.answer.citations[0]?.snippet, undefined)
+})
+
+test('a synthesized mother stays usable across campuses but only cites valid sources', async () => {
+  const current = { citationId: 'wuhan', title: '武汉原案', kind: 'case', visibility: 'public' } as const
+  const knowledge: KnowledgePort = {
+    async retrieve() { return { citations: [], missingConditions: ['campus'],
+      evidence: { case: { status: 'missing_conditions', missingConditions: ['campus'] } } } },
+    async preview() { return { status: 'not_found' } },
+    async resolveForAnswer(_viewer, id, _conditions, mode) {
+      return id === 'wuhan' && (mode === 'analogy' || mode === 'support') ? current : null
+    },
+  }
+  const mother = { ...analogical.matched_cards[0]!, id: 'SELF-ARCH-04', statement: '先核实工作交接的待办清单。',
+    kb_citation_ids: ['wuhan', 'withdrawn-xuhui'] }
+  const result = { ...analogical, matched_cards: [mother] }
+  const got = await runtimeFor(result, { knowledge }).agent.run({ ...request, prompt: handover })
+  assert.equal(got.answer.confidence, 'medium')
+  assert.equal(got.nextClarifyRounds, 0)
+  assert.deepEqual(got.answer.citations.map(c => c.citationId), ['wuhan'])
+  const withdrawn = await runtimeFor(result, { knowledge: { ...knowledge, async resolveForAnswer() { return null } } })
+    .agent.run({ ...request, prompt: handover })
+  assert.equal(withdrawn.answer.confidence, 'low')
+  assert.doesNotMatch(withdrawn.finalText, /待办清单/)
+})
+
+test('risk follows the selected usable card and catches fallback after stale-mother rejection', async () => {
+  const knowledge: KnowledgePort = {
+    async retrieve() { return { citations: [] } }, async preview() { return { status: 'not_found' } },
+    async resolveForAnswer() { return null },
+  }
+  const mother = { ...analogical.matched_cards[0]!, id: 'SELF-ARCH-02', kb_citation_ids: ['withdrawn'] }
+  const risky = { ...analogical.matched_cards[0]!, id: 'RULE-5', card_type: 'policy_rule',
+    tags: { visibility: 'public' as const, risks: ['money' as const] },
+    match_score: { hop: 0, cosine: .588, literal: 0, archetype: 0, semantic: 3.544, total: 3.544 },
+    statement: '向对方返还 300 元。' }
+  const result: BrainQuery = { ...analogical, query_risks: [], matched_cards: [mother, risky], detected_risks: ['money'] }
+  const fallback = await runtimeFor(result, { knowledge }).agent.run({ ...request, prompt: handover })
+  assert.equal(fallback.answer.confidence, 'low')
+  assert.equal(fallback.answer.pendingLeaderConfirm, true)
+  assert.deepEqual(fallback.answer.riskFlags, ['money'])
+  assert.doesNotMatch(fallback.finalText, /300 元/)
+  const active = { ...result, matched_cards: [{ ...mother, kb_citation_ids: [] }, risky] }
+  const normal = await runtimeFor(active, { knowledge }).agent.run({ ...request, prompt: handover })
+  assert.equal(normal.answer.confidence, 'medium')
+  assert.deepEqual(normal.answer.riskFlags, [])
+  const explicit = await runtimeFor(active, { knowledge }).agent.run({ ...request, prompt: '交接时可以答应对方退费吗？' })
+  assert.equal(explicit.answer.confidence, 'low')
+  assert.equal(explicit.answer.pendingLeaderConfirm, true)
+})
+
+test('an applicable mother wins over a scoped case, while a usable scoped case remains eligible', async () => {
+  const current = { citationId: 'wuhan', title: '原案', kind: 'case', visibility: 'public' } as const
+  const knowledge: KnowledgePort = {
+    async retrieve() { return { citations: [] } }, async preview() { return { status: 'not_found' } },
+    async resolveForAnswer(_viewer, id, _conditions, use) { return use === 'analogy' ? current : null },
+  }
+  const mother = { ...analogical.matched_cards[0]!, id: 'SELF-ARCH-02', kb_citation_ids: [] }
+  const caseCard = { ...mother, id: 'CASE-11', card_type: 'case_summary', case_context_conditions: ['campus'],
+    kb_citation_ids: ['wuhan'], statement: '先核对历史资料和接手人。',
+    conditions: { campus: ['武汉校区'] }, decisive_conditions: ['campus'] }
+  const got = await runtimeFor({ ...analogical, matched_cards: [mother, caseCard] }, { knowledge })
+    .agent.run({ ...request, prompt: handover })
+  assert.equal(got.answer.confidence, 'medium')
+  assert.match(got.finalText, /已有记录/)
+})
 
 test('workplace analogies need no family keyword and preserve structural numbers', async () => {
   const result = { ...analogical, matched_cards: [{ ...analogical.matched_cards[0]!,

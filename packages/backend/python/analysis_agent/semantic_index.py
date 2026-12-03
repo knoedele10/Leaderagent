@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 import math
+import os
 from pathlib import Path
 import urllib.request
 
@@ -54,10 +55,13 @@ class OllamaEmbedClient:
             **_parse_env_file(workspace_root / ".env"),
             **_parse_env_file(workspace_root / ".data" / "model.env"),
         }
-        base_url = env.get("WORKBENCH_MODEL_URL", "http://127.0.0.1:11434/v1").rstrip("/")
-        model_id = env.get("WORKBENCH_EMBED_MODEL", "bge-m3:latest")
-        api_key = env.get("WORKBENCH_MODEL_API_KEY", "")
-        return cls(base_url=base_url, model_id=model_id, api_key=api_key)
+        def setting(key: str) -> str:
+            return os.environ.get(key, env.get(key, ""))
+
+        base_url = (setting("WORKBENCH_EMBED_URL") or setting("WORKBENCH_MODEL_URL") or "http://127.0.0.1:11434/v1")
+        model_id = setting("WORKBENCH_EMBED_MODEL") or "bge-m3:latest"
+        api_key = setting("WORKBENCH_MODEL_API_KEY")
+        return cls(base_url=base_url.rstrip("/"), model_id=model_id, api_key=api_key)
 
     def embed_texts(self, texts: list[str], timeout: float = 30.0) -> list[list[float]]:
         clean = [t.strip()[:2000] for t in texts]

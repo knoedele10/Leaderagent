@@ -6,8 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
+from analysis_agent.brain_store import BrainStore
 from analysis_agent.brain_writer import write_brain_artifacts
-from analysis_agent.embedding_projection import reconcile_embeddings
+from analysis_agent.embedding_projection import reconcile_embeddings, refresh_published_embeddings
 from analysis_agent.graph_builder import build_knowledge_graph
 from analysis_agent.models import BrainCard, CardTags
 from analysis_agent.semantic_index import (
@@ -34,6 +35,32 @@ class EmbeddingProjectionTests(unittest.TestCase):
             self.assertEqual(counts, {"reused": 1, "generated": 0, "missing": 1})
             self.assertEqual(load_embeddings(root, current), ({"keep": [1.0, 0.0]}, "bge-m3"))
             self.assertEqual(load_embeddings(root, [replace(keep, statement="不同内容")])[0], {})
+
+    def test_background_refresh_never_holds_writer_lock_or_installs_stale_vectors(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new, hidden = card("OLD"), card("NEW"), card("SECRET", "private")
+            ready = build_knowledge_graph([old, new, hidden], [], "fixture")
+            write_brain_artifacts(ready, root)
+            client = Mock(base_url="http://127.0.0.1:11434/v1", model_id="bge-m3")
+            client.embed_texts.return_value = [[1.0, 0.0]]
+            reconcile_embeddings(root, [old], "auto", client)
+
+            def during_refresh(texts):
+                self.assertEqual(len(texts), 1)
+                self.assertIn("NEW", texts[0])
+                with BrainStore.locked(root):
+                    updated = replace(new, statement="Changed while model was working")
+                    write_brain_artifacts(build_knowledge_graph([old, updated, hidden], [], "fixture"), root)
+                return [[0.0, 1.0]]
+
+            client.embed_texts.side_effect = during_refresh
+            self.assertEqual(refresh_published_embeddings(root, client)["status"], "pending")
+            self.assertEqual(load_embeddings(root)[0], {"OLD": [1.0, 0.0]})
+            client.embed_texts.side_effect = None
+            client.embed_texts.return_value = []
+            self.assertEqual(refresh_published_embeddings(root, client)["status"], "offline")
+            self.assertEqual(load_embeddings(root)[0], {"OLD": [1.0, 0.0]})
 
     def test_auto_adds_only_missing_vectors_and_does_not_mix_models(self):
         with TemporaryDirectory() as tmp:

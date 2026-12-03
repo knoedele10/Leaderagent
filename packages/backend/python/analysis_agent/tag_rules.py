@@ -77,7 +77,7 @@ def detect_scenes(text: str) -> list[str]:
 
 def detect_risks(text: str) -> list[str]:
     risks: list[str] = []
-    if re.search(r"赠课|送课|优惠|折扣|减免|退费|单价|收款|礼盒|礼包|工本费|手续费|补偿|折算|让利|免费送", text):
+    if re.search(r"赠课|送课|优惠|折扣|减免|退费|退款|补差价|报销|单价|收款|礼盒|礼包|工本费|手续费|补偿|折算|让利|免费送", text):
         risks.append("money")
     if re.search(r"承诺|答应|签约|延期|履约|报备|松口|担保|保证|协议外|私自", text):
         risks.append("external_commitment")

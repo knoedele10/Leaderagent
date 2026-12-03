@@ -2,6 +2,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createArtifactLoader } from './artifact-loader.js'
 import { createStdioClient } from './stdio-client.js'
+import { createVectorRefresh } from './vector-refresh.js'
 import { isBrainQuery, isRecord, isStringArray, isWhisper, validDecision } from './types.js'
 import type { BrainBridge, BrainPublish, BrainReceipt, BrainReply } from './types.js'
 
@@ -23,20 +24,27 @@ function publish(value: unknown): BrainPublish | null {
 export function createBrainBridge(options: {
   enabled?: boolean; brainDir?: string; pythonDir?: string; pythonBin?: string
   maxConcurrent?: number; outputLimit?: number; queryTimeoutMs?: number; writeTimeoutMs?: number
+  refreshEmbeddings?: boolean
 } = {}): BrainBridge {
   const enabled = options.enabled ?? process.env.WORKBENCH_BRAIN_MODE !== 'disabled'
   const brainDir = resolve(options.brainDir ?? process.env.WORKBENCH_BRAIN_DIR ?? join(workspace, '.data', 'brain'))
   const load = createArtifactLoader(brainDir)
-  const send = createStdioClient({
+  const settings = {
     pythonBin: options.pythonBin ?? process.env.WORKBENCH_PYTHON_BIN ?? 'python',
     pythonDir: options.pythonDir ?? defaultPythonDir, maxConcurrent: options.maxConcurrent ?? 3,
     outputLimit: options.outputLimit ?? 2 * 1024 * 1024, queryTimeoutMs: options.queryTimeoutMs ?? 10_000,
     writeTimeoutMs: options.writeTimeoutMs ?? 45_000,
-  })
+  }
+  const send = createStdioClient(settings)
+  const background = createStdioClient({ ...settings, maxConcurrent: 1, writeTimeoutMs: 90_000 })
+  const refresh = enabled && (options.refreshEmbeddings ?? (!process.env.NODE_TEST_CONTEXT
+    && process.env.WORKBENCH_BRAIN_EMBED_REFRESH !== 'disabled'))
+    ? createVectorRefresh(signal => background({ action: 'refresh_embeddings', brain_dir: brainDir }, signal)) : undefined
   const call = (body: Record<string, unknown>, signal?: AbortSignal): Promise<BrainReply<unknown>> =>
     enabled ? send({ ...body, brain_dir: brainDir }, signal) : Promise.resolve(disabled)
   return {
     enabled,
+    close: () => refresh?.close(),
     async query({ query, viewerRole, conditions, signal }) {
       const res = await call({ action: 'query', query, viewer_role: viewerRole, conditions }, signal)
       if (!res.ok) return res
@@ -73,6 +81,7 @@ export function createBrainBridge(options: {
         leader_id: leaderId, request_id: requestId })
       if (!res.ok) return res
       const result = publish(res.value)
+      if (result && result.card_ids.length > result.whisper_ids.length) refresh?.schedule()
       return result ? { ok: true, value: result } : invalid
     },
     async listWhispers() {
@@ -88,13 +97,18 @@ export function createBrainBridge(options: {
       const res = await call({ action: 'resolve_whisper', whisper_id: whisperId, decision, leader_id: leaderId, note })
       if (!res.ok) return res
       const body = res.value
-      return isRecord(body) && body.ok === true && isRecord(body.decision) && typeof body.decision.card_id === 'string'
-        ? { ok: true, value: { cardId: body.decision.card_id } } : invalid
+      if (!isRecord(body) || body.ok !== true || !isRecord(body.decision) || typeof body.decision.card_id !== 'string') {
+        return invalid
+      }
+      refresh?.schedule()
+      return { ok: true, value: { cardId: body.decision.card_id } }
     },
     async compile() {
       const res = await call({ action: 'compile' })
       if (!res.ok) return res
-      return isRecord(res.value) && res.value.ok === true ? { ok: true, value: true } : invalid
+      if (!isRecord(res.value) || res.value.ok !== true) return invalid
+      refresh?.schedule()
+      return { ok: true, value: true }
     },
     async build(input = {}) {
       const res = await call({
@@ -105,9 +119,9 @@ export function createBrainBridge(options: {
         fallback_to_pilot: input.fallbackToPilot ?? true,
       })
       if (!res.ok) return res
-      return isRecord(res.value) && typeof res.value.source_mode === 'string'
-        ? { ok: true, value: { sourceMode: res.value.source_mode } }
-        : invalid
+      if (!isRecord(res.value) || typeof res.value.source_mode !== 'string') return invalid
+      refresh?.schedule()
+      return { ok: true, value: { sourceMode: res.value.source_mode } }
     },
   }
 }

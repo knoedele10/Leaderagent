@@ -166,7 +166,9 @@ class Stage1BrainTests(unittest.TestCase):
             hops=2,
             viewer_role="admin",
         )
-        self.assertTrue(len(admin_res["private_cards"]) >= 1)
+        self.assertEqual(admin_res["private_cards"], [])
+        lead_res = query_graph(graph, query_text="想多要两节赠课，我能先口头答应吗？", viewer_role="leader")
+        self.assertTrue(lead_res["private_cards"])
 
     def test_writer_and_stdio_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -234,7 +236,8 @@ class Stage1BrainTests(unittest.TestCase):
         # 3. Direct precedent -> direct + high confidence + exact policy citation
         q_direct = "上海徐汇校区线下试听改期需要提前多久？"
         res_direct = query_graph(
-            graph, query_text=q_direct, hops=2, viewer_role="employee"
+            graph, query_text=q_direct, hops=2, viewer_role="employee",
+            conditions={"campus": "上海徐汇校区", "format": "offline"},
         )
         self.assertEqual(res_direct["match_mode"], "direct")
         self.assertEqual(res_direct["recommended_confidence"], "high")

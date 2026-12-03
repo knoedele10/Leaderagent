@@ -4,6 +4,11 @@
 
 ---
 
+### 向量类比与后台索引
+
+- 已确认的公开卡发布后自动后台补算向量；发布不等待本机模型。设置 `WORKBENCH_EMBED_URL` 可指定独立的本机嵌入端点，`WORKBENCH_BRAIN_EMBED_REFRESH=disabled` 可停用后台补算。也可在隔离目录手动执行 `compile --mode auto`。
+- 余弦 `>= 0.54` 可触发类比；直中另需字面证据。相似的案例只迁移方法，不复制原案具体承诺；引用必须来自实际使用且仍可用于新答复的出处。分数只在脑库内部及本机调试视图展示，不改共享接口。
+
 ### 实际启用边界
 
 - 文件型 SQLite 默认启用脑库，可用 `WORKBENCH_BRAIN_MODE=disabled` 关闭；`:memory:` 默认关闭，除非显式注入开启的桥接。隔离环境需指定 `WORKBENCH_BRAIN_DIR` 和 `WORKBENCH_DB_PATH`；`WORKBENCH_PYTHON_BIN` 可指定 Python 3.13。不要把测试路径指向真实脑库。

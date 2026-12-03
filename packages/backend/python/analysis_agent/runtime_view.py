@@ -11,32 +11,59 @@ from .tag_rules import detect_risks
 from .whisper_engine import find_conflicts, high_risk_or_policy
 
 
-def _matches_conditions(card: BrainCard, conditions: dict[str, str]) -> bool:
-    for key in card.decisive_conditions:
-        if not conditions.get(key):
-            return False
+def scope_missing(card: BrainCard, conditions: dict[str, str], *, context: frozenset[str] = frozenset(),
+                  ) -> set[str] | None:
+    """None means a known condition disagrees; a set reports only missing conditions."""
+    missing = {key for key in card.decisive_conditions if key not in context and not conditions.get(key)}
     for key, expected in card.conditions.items():
-        if expected in ("all", "any", "unknown", None):
+        if key in context or expected in ("all", "any", "unknown", None):
             continue
         known = conditions.get(key)
         allowed = expected if isinstance(expected, list) else [expected]
-        if known not in allowed:
-            return False
-    return True
+        if not known:
+            missing.add(key)
+        elif known not in allowed:
+            return None
+    return missing
+
+
+def _matches_conditions(card: BrainCard, conditions: dict[str, str]) -> bool:
+    return scope_missing(card, conditions) == set()
+
+
+def case_context_conditions(card: BrainCard, graph: KnowledgeGraph) -> frozenset[str]:
+    """Stage 1 case source campus/format describes the historical event, not all future analogies."""
+    if card.card_type != "case_summary" or not card.id.startswith("CASE-") or not card.kb_citation_ids:
+        return frozenset()
+    source = graph.kb_anchors.get(card.kb_citation_ids[0], {})
+    if source.get("kind") != "case":
+        return frozenset()
+    scope = source.get("scope") or {}
+    result = set()
+    campus = scope.get("campus")
+    if isinstance(campus, dict) and campus.get("kind") == "specific":
+        names = campus.get("names")
+        if isinstance(names, list) and names == card.conditions.get("campus"):
+            result.add("campus")
+    if scope.get("format") in ("online", "offline") and scope["format"] == card.conditions.get("format"):
+        result.add("format")
+    return frozenset(result)
 
 
 def visible_graph(
     graph: KnowledgeGraph, viewer_role: str, conditions: dict[str, str] | None = None,
+    *, eligible_ids: set[str] | None = None,
 ) -> KnowledgeGraph:
     """Exclude private nodes/anchors before scoring, not only from the final card list."""
-    privileged = viewer_role in ("leader", "admin")
+    privileged = viewer_role == "leader"
     anchors = {cid: row for cid, row in graph.kb_anchors.items() if privileged or row.get("visibility") == "public"}
     hidden_anchors = set(graph.kb_anchors) - set(anchors)
     legacy_synthesis = graph.source_summary.get("legacy_synthesis", False)
     cards = [
         c for c in graph.cards if c.status == "confirmed" and (privileged or c.tags.visibility == "public")
+        and (eligible_ids is None or c.id in eligible_ids)
         and not (not privileged and legacy_synthesis and _looks_synthesized(c))
-        and (conditions is None or not c.id.startswith("LOCAL-") or _matches_conditions(c, conditions))
+        and (conditions is None or c.card_type in ("skill", "style", "entity") or _matches_conditions(c, conditions))
     ]
     active = {c.id for c in cards}
     nodes = [
@@ -96,7 +123,7 @@ def provisional_references(
 ) -> list[dict]:
     if not query.strip() or detect_risks(query) or high_risk_or_policy(query) or detected_risks:
         return []
-    privileged = viewer_role in ("leader", "admin")
+    privileged = viewer_role == "leader"
     query_tokens = _match_tokens(query)
     results = []
     for entry in store.data["managed"].values():

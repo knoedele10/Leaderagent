@@ -11,6 +11,7 @@ from typing import Any
 from .brain_projection import refresh_brain
 from .brain_store import BrainStore
 from .brain_writer import load_knowledge_graph
+from .embedding_projection import refresh_published_embeddings
 from .extractor import extract_cards_from_records
 from .graph_builder import query_graph
 from .ingestor import KINDS, parse_material, read_material
@@ -101,7 +102,8 @@ def run_query(
         card_vectors=card_vectors,
         conditions=conditions,
     )
-    result["missing_conditions"] = missing_local_conditions(graph, query_text, viewer_role, conditions or {})
+    literal_missing = missing_local_conditions(graph, query_text, viewer_role, conditions or {})
+    result["missing_conditions"] = sorted(set(result["missing_conditions"]) | set(literal_missing))
     store = BrainStore(resolved_brain)
     result["provisional_references"] = provisional_references(
         store, query_text, viewer_role, conditions, result["detected_risks"],
@@ -132,6 +134,9 @@ def handle_stdio_payload(payload: dict[str, Any]) -> dict[str, Any]:
             seed_ids=seeds,
             conditions=payload.get("conditions"),
         )
+    if action == "refresh_embeddings":
+        root = Path(payload.get("brain_dir") or DEFAULT_BRAIN)
+        return refresh_published_embeddings(root, OllamaEmbedClient.from_workspace_env(_workspace_root()))
     if action in {"ingest", "resolve_whisper", "compile", "list_whispers", "receipt"}:
         root = Path(payload.get("brain_dir") or payload.get("out_dir") or DEFAULT_BRAIN)
         mode = str(payload.get("mode", "rule"))

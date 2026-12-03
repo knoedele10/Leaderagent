@@ -5,6 +5,7 @@ import { KnowledgeService, KnowledgeStore, openDatabase } from '@leader/knowledg
 import type { BrainBridge } from '../brain-bridge/index.js'
 import type { KnowledgePort } from './port.js'
 import { createKnowledgeServicePort } from './service-bridge.js'
+import { createCitationAuthority } from './citation-authority.js'
 
 const workspaceRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 
@@ -43,7 +44,8 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
   const db = openDatabase(dbPath)
   const service = new KnowledgeService(db)
   const store = new KnowledgeStore(db)
-  const port = createKnowledgeServicePort(service, { includeAllReviewedOnNonPolicy: true })
+  const port: KnowledgePort = { ...createKnowledgeServicePort(service, { includeAllReviewedOnNonPolicy: true }),
+    resolveForAnswer: createCitationAuthority(db, store, service) }
   let closed = false
 
   const docsStmt = db.prepare(`
@@ -59,6 +61,12 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
     ORDER BY memory_id, revision
   `)
 
+  const sourcesStmt = db.prepare(`SELECT m.memory_id, m.revision, d.document_id, d.version, d.active, d.status, d.withdrawn
+    FROM knowledge_memory_revisions m JOIN knowledge_memory_sources s ON s.revision_id = m.row_id
+    JOIN knowledge_passages p ON p.row_id = s.source_passage_id
+    JOIN knowledge_documents d ON d.document_id = p.document_id AND d.version = p.version
+    WHERE m.status = 'published' ORDER BY m.memory_id, m.revision, s.position`)
+
   return {
     dbPath,
     service,
@@ -68,8 +76,8 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
       if (closed) return ''
       const docs = docsStmt.all()
       const mems = memsStmt.all()
-      if (!docs.length && !mems.length) return ''
-      return createHash('sha256').update(JSON.stringify({ docs, mems })).digest('hex')
+      const sources = sourcesStmt.all()
+      return createHash('sha256').update(JSON.stringify({ docs, mems, sources })).digest('hex')
     },
     hasKnowledgeFrontmatter: detectKnowledgeFrontmatter,
     tryImportMarkdown(markdown: string) {

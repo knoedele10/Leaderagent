@@ -1,4 +1,10 @@
-export type SearchConditions = { campus?: string; format?: 'online' | 'offline' }
+export type SearchConditions = {
+  campus?: string
+  format?: 'online' | 'offline'
+  courseType?: string
+  learnerGroup?: string
+  refundStage?: 'before_start' | 'after_start'
+}
 
 export type KnowledgeScope = {
   campus?: { kind: 'all' | 'unknown' } | { kind: 'specific'; names: string[] }
@@ -10,10 +16,10 @@ export type KnowledgeVisibility = 'public' | 'private'
 export type KnowledgeViewer = { userId: string; role: 'employee' | 'leader' | 'admin' }
 export type KnowledgeEvidenceKind = KnowledgeDocumentKind | 'judgment'
 export type KnowledgeCondition = keyof SearchConditions
-export type KnowledgeEvidenceBucket = 'policy' | 'case'
+export type KnowledgeEvidenceBucket = KnowledgeDocumentKind
 export type KnowledgeSearchPurpose = KnowledgeEvidenceBucket | 'mixed'
 export type KnowledgeEvidenceStatus =
-  | { status: 'candidates' | 'no_match' }
+  | { status: 'candidates' | 'no_match' | 'conflict' }
   | { status: 'missing_conditions'; missingConditions: KnowledgeCondition[] }
 
 export interface KnowledgeCitation {
@@ -24,6 +30,8 @@ export interface KnowledgeCitation {
   version: string
   visibility: KnowledgeVisibility
   text: string
+  context?: string
+  category?: string
   scope?: KnowledgeScope
   source?: string
 }
@@ -38,6 +46,8 @@ export interface KnowledgeRetrieveInput {
   query: string
   conditions?: SearchConditions
   purpose?: KnowledgeSearchPurpose
+  scenario?: string
+  task?: string
 }
 
 export interface KnowledgeRetrieveResult {
@@ -46,6 +56,43 @@ export interface KnowledgeRetrieveResult {
   matchStatus: 'candidates' | 'no_match'
   missingConditions: KnowledgeCondition[]
   evidence?: Partial<Record<KnowledgeEvidenceBucket, KnowledgeEvidenceStatus>>
+  conflictDetected?: boolean
+  conflictSummary?: string
+  diagnostics?: { exclusions: Readonly<Record<string, number>> }
+}
+
+export type KnowledgeRuleConditions = Partial<Record<KnowledgeCondition, string[]>>
+
+export interface KnowledgeRule {
+  citationId: string
+  scenario: string
+  task?: string
+  appliesWhen?: KnowledgeRuleConditions
+  exclusions?: KnowledgeRuleConditions[]
+  decision?: { key: string; outcome: string }
+  visibility?: KnowledgeVisibility
+}
+
+export interface KnowledgeCatalog {
+  documents: Array<{
+    documentId: string
+    version: string
+    title: string
+    category?: string
+    kind?: KnowledgeDocumentKind
+    scope?: KnowledgeScope
+  }>
+  scenarios: Array<{
+    scenario: string
+    task?: string
+    category?: string
+    citationId: string
+    title: string
+    locator: string
+    requiredConditions: KnowledgeCondition[]
+    appliesWhen?: KnowledgeRuleConditions
+    exclusions?: KnowledgeRuleConditions[]
+  }>
 }
 
 export type SharedMemoryKind = 'principle' | 'case'

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type {
   AccountStatus,
+  AnswerSource,
   ApiError,
   AuthUser,
   ConversationDetail,
@@ -757,6 +758,16 @@ export class WorkbenchStore {
       `)
       .get(answerId, userId, userId) as { id: string; reason: string } | undefined
     return row ? { feedbackId: row.id, reason: row.reason } : null
+  }
+
+  getAnswerForOwner(answerId: string, userId: string): { source: AnswerSource; answer: RunAnswer } | null {
+    const row = this.db.prepare(`
+      SELECT r.conversation_id, r.answer_json FROM runs r
+      JOIN conversations c ON c.id = r.conversation_id
+      WHERE r.answer_id = ? AND r.status = 'completed' AND c.user_id = ?
+    `).get(answerId, userId) as { conversation_id: string; answer_json: string } | undefined
+    const answer = row && safeParseJson<RunAnswer | null>(row.answer_json, null)
+    return row && answer ? { source: { answerId, conversationId: row.conversation_id }, answer } : null
   }
 
   private attachFeedbackForOwner(snapshot: RunSnapshot, answerId: string | null, userId: string): void {

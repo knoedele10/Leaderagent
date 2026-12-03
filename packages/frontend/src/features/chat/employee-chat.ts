@@ -2,6 +2,7 @@ import type { AuthUser, ConversationDetail, ConversationSummary, ConversationTur
 import { ApiRequestError, subscribeRunEvents, workbenchApi } from '../../api/client.js'
 import { actionButton, element, requiredElement } from '../../components/workbench-dom.js'
 import { bindAnswerDetails, feedbackLabel } from './answer-details.js'
+import { bindEmployeeTools } from './employee-tools.js'
 
 type AnswerPanel = { status: HTMLElement; text: HTMLElement; actions: HTMLElement }
 
@@ -18,6 +19,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   const sendError = requiredElement(root, '[data-leader="send-error"]')
   const notice = requiredElement(root, '[data-leader="notice"]')
   const details = bindAnswerDetails(root, announce, sessionExpired)
+  const tools = bindEmployeeTools(root, sessionExpired, openChat)
   const panels = new Map<string, AnswerPanel>()
   const drafts = new Map<string, string>()
   const pendingRequests = new Map<string, SendMessageRequest>()
@@ -112,13 +114,13 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     if (focus) question.focus()
   }
 
-  async function copyConclusion(text: string): Promise<void> {
+  async function copyAnswerText(text: string, label: string): Promise<void> {
     const version = viewVersion
     try {
       await navigator.clipboard.writeText(text)
-      if (version === viewVersion) announce('结论已复制')
+      if (version === viewVersion) announce(label + '已复制')
     } catch {
-      if (version === viewVersion) announce('请选中答复后手动复制。')
+      if (version === viewVersion) announce('请选中' + label + '后手动复制。')
     }
   }
 
@@ -126,7 +128,8 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     const panel = panels.get(turn.id)
     if (!panel) return
     const run = turn.run
-    panel.text.textContent = run?.text ?? turn.content
+    const replyDraft = run?.status === 'completed' ? run.answer?.replyDraft : undefined
+    panel.text.textContent = [run?.text ?? turn.content, replyDraft ? '给家长的回复草稿\n' + replyDraft : ''].filter(Boolean).join('\n\n')
     panel.text.hidden = !panel.text.textContent
     panel.status.textContent = run?.status === 'running'
       ? '正在生成…'
@@ -141,8 +144,11 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       for (const option of answer.clarifications ?? []) {
         panel.actions.append(actionButton(option.label, `clarify-${turn.id}-${option.id}`, () => setDraft(option.fill, true)))
       }
+      if (replyDraft) {
+        panel.actions.append(actionButton('复制回复草稿', 'copy-draft-' + turn.id, () => { void copyAnswerText(replyDraft, '回复草稿') }))
+      }
       if (answer.conclusion) {
-        panel.actions.append(actionButton('复制结论', `copy-${turn.id}`, () => { void copyConclusion(answer.conclusion) }))
+        panel.actions.append(actionButton('复制结论', `copy-${turn.id}`, () => { void copyAnswerText(answer.conclusion, '结论') }))
       }
       answer.citations.forEach((citation, index) => {
         const label = answer.citations.length > 1 ? `查看原文 · ${citation.title}` : '查看原文'
@@ -151,6 +157,13 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
         }))
       })
       panel.actions.append(actionButton(feedbackLabel(run), `feedback-${turn.id}`, (button) => details.openFeedback(run, button)))
+      panel.actions.append(actionButton('记住这点', `remember-${turn.id}`, (button) => tools.remember(answer.id, button)))
+      if (answer.citations.some((citation) => citation.visibility === 'public')) {
+        panel.actions.append(
+          actionButton('生成行动草稿', `action-draft-${turn.id}`, (button) => { void tools.openActionDraft(answer.id, button) }),
+          actionButton('沉淀为候选经验', `candidate-${turn.id}`, (button) => { void tools.openCandidate(answer, button) }),
+        )
+      }
     }
     panel.actions.hidden = !panel.actions.childElementCount
   }
@@ -255,6 +268,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     stopWatching?.()
     details.closeSource()
     details.closeFeedback()
+    tools.close()
     clearNotice()
     if (!id) {
       newId = undefined
@@ -418,6 +432,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     stopWatching = undefined
     details.closeSource()
     details.closeFeedback()
+    tools.close()
     clearNotice()
     drafts.clear()
     pendingRequests.clear()

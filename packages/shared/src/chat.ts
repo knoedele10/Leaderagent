@@ -61,6 +61,7 @@ export interface RunAnswer {
   conclusion: string
   steps: string[]
   followUp?: string
+  replyDraft?: string
   clarifications?: ClarificationOption[]
   confidence: AnswerConfidence
   riskFlags: RiskFlag[]

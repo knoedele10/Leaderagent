@@ -21,18 +21,16 @@ body {
 .leader-top { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 22px; border-bottom:1px solid var(--edge); }
 .leader-name { display:flex; align-items:center; gap:12px; font-size:15px; }
 .leader-logo { display:grid; place-items:center; width:34px; height:34px; background:var(--accent); color:#fff; border-radius:10px; font:bold 19px Georgia,serif; }
-.leader-identity { display:flex; align-items:center; justify-content:flex-end; gap:9px; min-width:0; }
-.leader-role { font-size:12px; color:var(--muted); min-width:0; overflow-wrap:anywhere; }
 .leader-entry { display:grid; place-items:center; flex:1; min-height:0; overflow:auto; padding:20px; background:var(--panel); }
 .leader-entry-card { width:min(100%, 390px); padding:clamp(16px, 5vw, 28px); border:1px solid var(--edge); border-radius:14px; background:#fff; }
 .leader-entry h1 { font-size:clamp(22px,3vw,28px); margin:0 0 9px; }
 .leader-entry p { margin:0 0 18px; color:var(--muted); font-size:13px; }
 .leader-grid { display:grid; grid-template-columns:190px minmax(0,1fr) auto; flex:1; min-height:0; position:relative; }
-.leader-sidebar { min-width:0; padding:19px 13px; background:var(--panel); border-right:1px solid var(--edge); overflow:auto; }
+.leader-sidebar { display:flex; flex-direction:column; min-width:0; min-height:0; padding:19px 13px; background:var(--panel); border-right:1px solid var(--edge); }
 .desk[data-screen] .leader-new { width:100%; border:1px solid #d9cbd9; background:#fff; padding:9px 10px; text-align:left; border-radius:9px; color:var(--accent); font-weight:650; }
 .leader-new:hover, .leader-example:hover, .leader-action:hover { background:var(--tint); }
 .leader-sidebar h2 { margin:23px 6px 7px; font-size:11px; color:var(--muted); font-weight:650; }
-.leader-history { display:grid; gap:3px; }
+.leader-history { display:grid; align-content:start; flex:1; min-height:0; overflow:auto; gap:3px; }
 .desk[data-screen] .leader-history-button { border:0; background:none; border-radius:7px; padding:8px 7px; text-align:left; font-size:12px; color:var(--muted); min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .leader-history-button:hover, .leader-history-button[aria-current="true"] { background:var(--tint); color:var(--accent); }
 .leader-chat { display:flex; flex-direction:column; min-height:0; min-width:0; }
@@ -71,6 +69,29 @@ body {
 .desk[data-screen] dialog::backdrop { background:#241b2b73; }
 .desk[data-screen] dialog label { display:block; margin:12px 0 5px; }
 .desk[data-screen] dialog textarea { border:1px solid #d9cbd9; border-radius:8px; padding:8px; min-height:96px; }
+.leader-account { position:relative; flex:none; min-width:0; margin-top:12px; }
+.leader-account summary { display:flex; align-items:center; gap:9px; min-height:42px; padding:8px 10px; border-radius:10px; background:#eee8ed; cursor:pointer; list-style:none; }
+.leader-account summary::-webkit-details-marker { display:none; }
+.leader-account summary:hover, .leader-account[open] summary { background:#e8dee7; }
+.leader-account-icon { flex:none; color:var(--accent); font:19px/1 "Segoe UI Symbol",sans-serif; }
+.leader-account-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:650; }
+.leader-account-arrow { margin-left:auto; color:var(--muted); font-size:11px; }
+.leader-account[open] .leader-account-arrow { transform:rotate(180deg); }
+.leader-extra-nav { position:absolute; z-index:4; inset:auto auto calc(100% + 6px) 0; width:max(100%, 216px); padding:8px; border:1px solid var(--edge); border-radius:15px; background:#fff; box-shadow:0 8px 24px #35223926; }
+.leader-account:not([open]) > .leader-extra-nav { display:none; }
+.leader-account-panel { display:grid; gap:3px; }
+.leader-account-heading { overflow-wrap:anywhere; margin:0; padding:7px 9px 9px; border-bottom:1px solid var(--edge); font-size:13px; font-weight:650; }
+.desk[data-screen] .leader-account-link { display:flex; align-items:center; gap:9px; width:100%; min-height:36px; padding:6px 9px; border:0; border-radius:8px; background:none; color:var(--text); text-align:left; font-size:13px; }
+.desk[data-screen] .leader-account-link:hover, .desk[data-screen] .leader-account-link:focus-visible { background:var(--tint); }
+.leader-account-next { margin-left:auto; color:var(--muted); font-size:16px; }
+.leader-account-separator { height:1px; margin:1px 0; background:var(--edge); }
+.leader-tool-modal { max-height:85dvh; overflow:auto; }
+.leader-tool-form { display:grid; gap:6px; margin-top:10px; }
+.leader-tool-form input { width:100%; min-width:0; border:1px solid #d9cbd9; border-radius:8px; color:var(--text); padding:8px; font:inherit; }
+.leader-tool-results { display:grid; gap:8px; margin-top:12px; overflow-wrap:anywhere; }
+.leader-tool-results:empty { margin-top:0; }
+.leader-tool-results p { margin:0; white-space:pre-wrap; }
+.leader-tool-results article { display:grid; gap:5px; padding:9px; border-bottom:1px solid var(--edge); }
 .leader-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:10px; }
 .leader-feedback-error { color:#9a2637; min-height:1.5em; margin:5px 0 0; font-size:12px; }
 .leader-notice { position:absolute; bottom:88px; right:15px; z-index:2; margin:0; background:#3d2c42; color:#fff; border-radius:8px; padding:7px 11px; box-shadow:0 4px 18px #2a1e2b32; }
@@ -81,12 +102,14 @@ body {
 }
 @media(max-width:490px) {
   .desk[data-screen] { border-radius:12px; }
-  .leader-top { padding:9px 11px; }
+  .leader-top { align-items:flex-start; padding:9px 11px; }
   .leader-grid { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); }
-  .leader-sidebar { display:flex; align-items:center; gap:7px; padding:7px 9px; border-right:0; border-bottom:1px solid var(--edge); min-height:0; }
+  .leader-sidebar { display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center; gap:7px; padding:7px 9px; border-right:0; border-bottom:1px solid var(--edge); }
   .desk[data-screen] .leader-new { width:auto; flex:none; padding:5px 7px; }
   .leader-sidebar h2 { margin:0; flex:none; }
   .leader-history { display:flex; overflow:auto; }
+  .leader-account { grid-column:1 / -1; margin:0; }
+  .leader-extra-nav { inset:calc(100% + 5px) 0 auto; width:auto; }
   .desk[data-screen] .leader-history-button { flex:0 0 auto; max-width:125px; }
   .leader-example-grid { grid-template-columns:1fr; }
   .leader-welcome { margin-top:16px; }

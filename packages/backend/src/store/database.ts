@@ -83,6 +83,26 @@ CREATE TABLE IF NOT EXISTS feedback (
   updated_at TEXT NOT NULL,
   UNIQUE(answer_id, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS personal_memory_items (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  content TEXT NOT NULL,
+  answer_id TEXT REFERENCES runs(answer_id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(user_id, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS experience_candidates (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  answer_id TEXT NOT NULL REFERENCES runs(answer_id) ON DELETE CASCADE,
+  summary TEXT NOT NULL,
+  citation_ids_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(user_id, answer_id)
+);
 `
 
 export function openWorkbenchDatabase(path?: string): DatabaseSync {

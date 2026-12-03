@@ -53,7 +53,7 @@ const mockFixtures: MockFixtureEntry[] = [
       citationId: 'mock-policy-trial-general',
       kind: 'policy',
       title: '试听课预约前通用核对清单与两阶段审核规范',
-      snippet: '预约前须核对学员年级、科目诉求、可约时段与家长联系方式；执行顾问初审后由教务排课复核。',
+      snippet: '预约前须核对学员年级、科目诉求、试听形式和校区／线上条件、可约时段与家长联系方式；执行顾问初审后由教务排课复核。',
       locator: '咨询教务规范 · 第 2.1 条',
       visibility: 'public',
       content:

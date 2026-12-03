@@ -1,4 +1,5 @@
 import type {
+  ActionDraftResponse,
   ApiErrorEnvelope,
   AuthSessionResponse,
   CitationDetail,
@@ -7,8 +8,13 @@ import type {
   ConversationDetail,
   ConversationSummary,
   CreateConversationRequest,
+  CreateExperienceCandidateRequest,
+  CreatePersonalMemoryRequest,
+  ExperienceCandidate,
+  KnowledgeSearchResponse,
   LoginRequest,
   ModelCatalogResponse,
+  PersonalMemoryItem,
   RegisterRequest,
   ResolveReviewRequest,
   RespondWhisperRequest,
@@ -78,6 +84,28 @@ export const workbenchApi = {
     requestJson<CitationDetail>(`/api/citations/${encodeURIComponent(citationId)}`),
   submitFeedback: (answerId: string, payload: SubmitFeedbackRequest) =>
     requestJson<SubmitFeedbackResponse>(`/api/answers/${encodeURIComponent(answerId)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+}
+
+export const workbenchToolsApi = {
+  listMemories: () => requestJson<{ items: PersonalMemoryItem[] }>('/api/memory/items'),
+  saveMemory: (payload: CreatePersonalMemoryRequest) =>
+    requestJson<PersonalMemoryItem>('/api/memory/items', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteMemory: (id: string) =>
+    requestJson<{ ok: true }>('/api/memory/items/' + encodeURIComponent(id), { method: 'DELETE' }),
+  searchKnowledge: (query: string, filters?: { campus?: string; format?: 'online' | 'offline' }) => {
+    const params = new URLSearchParams({ q: query })
+    if (filters?.campus) params.set('campus', filters.campus)
+    if (filters?.format) params.set('format', filters.format)
+    return requestJson<KnowledgeSearchResponse>('/api/knowledge/search?' + params.toString())
+  },
+  getActionDraft: (answerId: string) =>
+    requestJson<ActionDraftResponse>('/api/answers/' + encodeURIComponent(answerId) + '/action-draft'),
+  listCandidates: () => requestJson<{ items: ExperienceCandidate[] }>('/api/experience-candidates'),
+  submitCandidate: (answerId: string, payload: CreateExperienceCandidateRequest) =>
+    requestJson<ExperienceCandidate>('/api/answers/' + encodeURIComponent(answerId) + '/experience-candidate', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

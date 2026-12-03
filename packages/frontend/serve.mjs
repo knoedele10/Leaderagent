@@ -3,8 +3,22 @@ import { createServer } from 'node:http'
 import { createWorkbenchApp } from '../backend/dist/index.js'
 
 const html = await readFile(new URL('./index.html', import.meta.url))
-const css = await readFile(new URL('./workbench.css', import.meta.url))
 await readFile(new URL('./dist/main.js', import.meta.url))
+
+const staticAssets = new Map()
+for (const path of ['/workbench.css', '/login.css']) {
+  staticAssets.set(path, {
+    content: await readFile(new URL(`.${path}`, import.meta.url)),
+    contentType: 'text/css; charset=utf-8',
+  })
+}
+for (const weight of [400, 500, 600, 700]) {
+  const path = `/assets/fonts/inter-latin-${weight}-normal.woff2`
+  staticAssets.set(path, {
+    content: await readFile(new URL(`.${path}`, import.meta.url)),
+    contentType: 'font/woff2',
+  })
+}
 
 const app = createWorkbenchApp({ seedDefaultUsers: false })
 const pagePaths = new Set(['/', '/login', '/chat'])
@@ -19,17 +33,18 @@ async function sendAsset(req, res, path) {
   let contentType
   if (pagePaths.has(path)) {
     content = html
-    contentType = 'text/html'
-  } else if (path === '/workbench.css') {
-    content = css
-    contentType = 'text/css'
+    contentType = 'text/html; charset=utf-8'
+  } else if (staticAssets.has(path)) {
+    const asset = staticAssets.get(path)
+    content = asset.content
+    contentType = asset.contentType
   } else if (/^\/dist\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.js$/.test(path)) {
     try {
       content = await readFile(new URL(`.${path}`, import.meta.url))
     } catch (error) {
       if (error.code !== 'ENOENT') throw error
     }
-    contentType = 'text/javascript'
+    contentType = 'text/javascript; charset=utf-8'
   }
 
   if (!content) {
@@ -37,7 +52,7 @@ async function sendAsset(req, res, path) {
     return
   }
   res.writeHead(200, {
-    'Content-Type': `${contentType}; charset=utf-8`,
+    'Content-Type': contentType,
     'Content-Length': content.byteLength,
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',

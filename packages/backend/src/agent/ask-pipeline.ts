@@ -253,7 +253,7 @@ function buildDeterministicDraft(input: {
     const steps =
       input.publicCitations.length > 0
         ? [
-            '预约前置核对（通用）：先收集学员年级、科目诉求、家长近两段可约时段与联系方式。',
+            '预约前置核对（通用）：先收集学员年级、科目诉求、试听形式和校区／线上条件、家长近两段可约时段与联系方式。',
             '审核衔接顺序（通用）：先由顾问初审信息完整度，再转教务排课复核锁定师资，严禁跳步口头承诺时段。',
           ]
         : ['先确认学员基本诉求与可约时间，暂不作具体教室或时段承诺。']
@@ -591,11 +591,25 @@ export async function executeAskPipeline(input: AskPipelineInput): Promise<AskPi
   const pendingLeaderConfirm =
     finalRiskFlags.length > 0 || noPolicyCommitmentBlock || clarifyCapped || (!inClarificationStage && confidence === 'low')
 
+  const wantsTrialReply = /试听/.test(effectiveQuery) && /怎么回|回复|话术|怎么说|怎么和家长/.test(effectiveQuery)
+  let replyDraft: string | undefined
+  if (wantsTrialReply && understanding.intent !== 'realtime_record' && !pendingLeaderConfirm &&
+    finalCitations.some((item) => item.kind === 'policy' && item.title.includes('试听'))) {
+    const { campus, format } = understanding.conditions
+    const formatLabel = format === 'online' ? '线上' : format === 'offline' ? '线下' : ''
+    const details = ['近期可参加的时段']
+    if (!format) details.unshift('希望线上还是线下试听')
+    if (!campus && format !== 'online') details.unshift('意向校区')
+    replyDraft = '您好，我先帮您核对' + formatLabel + '试听安排。方便告诉我' + details.join('、') +
+      '吗？等教务确认后，我再把具体时间和参加方式发给您。'
+  }
+
   const answer: RunAnswer = {
     id: `ans_${randomUUID()}`,
     conclusion,
     steps,
     ...(followUp ? { followUp } : {}),
+    ...(replyDraft ? { replyDraft } : {}),
     ...(clarifications.length > 0 ? { clarifications } : {}),
     confidence,
     riskFlags: finalRiskFlags,

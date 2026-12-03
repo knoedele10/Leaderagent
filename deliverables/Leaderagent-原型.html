@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Leaderagent · 员工工作台</title>
+<style>
+@font-face{font-family:"Inter";src:url("fonts/inter-latin-400-normal.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/inter-latin-500-normal.woff2") format("woff2");font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/inter-latin-600-normal.woff2") format("woff2");font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/inter-latin-700-normal.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+</style>
 <!-- ============================================================
      ui-editor 空壳模板 shell.html
      新原型一律从这里复制，不要手写工具条。
@@ -295,7 +301,7 @@ body.ue-clip-on .ue-stage{padding-right:248px;transition:padding-right .18s ease
 *{box-sizing:border-box}
 html,body{margin:0}
 body{
-  font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  font:14px/1.55 "Inter","Segoe UI Variable","Segoe UI",-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
   color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased;
 }
 
@@ -311,8 +317,9 @@ body{
 .toolbar .brand{font-weight:700; color:var(--brand); margin-right:8px; font-size:13.5px; white-space:nowrap}
 .toolbar .sep{width:1px; height:20px; background:var(--line); margin:0 4px}
 .tb-btn{
-  font:inherit; font-size:12.5px; padding:6px 10px; border-radius:8px; cursor:pointer;
+  font:inherit; font-size:12.5px; padding:6px 10px; border-radius:9px; cursor:pointer;
   border:1px solid var(--line); background:#FFF; color:var(--ink2); white-space:nowrap;
+  transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease;
 }
 .tb-btn:hover{border-color:#C7D2E4; color:var(--ink)}
 .tb-btn.active{background:var(--brand); border-color:var(--brand); color:#fff}
@@ -397,7 +404,7 @@ body.editing .btn{opacity:.85}
 
 <!-- ============================ 工具条（11 键，不要删） ============================ -->
 <div class="toolbar no-drag">
-  <span class="brand">Leaderagent · 员工工作台</span>
+  <span class="brand">Leaderagent · 员工工作台</span><button type="button" class="tb-btn no-drag" data-act="preview-changes">查看左下角账号菜单</button>
   <button class="tb-btn" id="btnMark">标注</button>
   <button class="tb-btn" id="btnPen">画笔</button>
   <button class="tb-btn" id="btnBox">方框</button>
@@ -426,7 +433,15 @@ body.editing .btn{opacity:.85}
 <div class="stage" id="stage" data-ue-ink-host>
 <!-- @screens:begin -->
 <style id="leader-demo-style">
-  :root { color-scheme: light; }
+  :root {
+    color-scheme: light;
+    --radius-btn: 10px;
+    --radius-btn-sm: 8px;
+    --fw-medium: 500;
+    --fw-semibold: 600;
+    --fw-bold: 700;
+    --t-btn: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  }
   .leader-canvas { overflow:auto; height:calc(100dvh - var(--leader-toolbar-height, 49px)); background:#efede9; }
   @media (min-width:761px) {
     body.ue-panel-on .leader-canvas { margin-right:288px; }
@@ -445,7 +460,7 @@ body.editing .btn{opacity:.85}
     display:flex; flex-direction:column; width:100%; max-width:1460px; margin:auto; padding:0;
     min-height:0; height:clamp(460px, calc(100dvh - 105px), 780px); overflow:hidden;
     background:var(--bg-paper); color:var(--text); border-color:#ddd7d1; border-radius:19px;
-    box-shadow:0 12px 32px #3522390e; font-family:"Segoe UI","Microsoft YaHei",sans-serif;
+    box-shadow:0 12px 32px #3522390e; font-family:"Inter","Segoe UI Variable","Segoe UI","Microsoft YaHei",sans-serif;
   }
   .desk[data-screen] [hidden] { display:none !important; }
   .desk[data-screen] button, .desk[data-screen] textarea { font:inherit; }
@@ -455,29 +470,30 @@ body.editing .btn{opacity:.85}
   .leader-top { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 22px; border-bottom:1px solid var(--edge); }
   .leader-name { display:flex; align-items:center; gap:12px; font-size:15px; }
   .leader-logo { display:grid; place-items:center; width:34px; height:34px; background:var(--accent); color:#fff; border-radius:10px; font:bold 19px Georgia,serif; }
-  .leader-identity { display:flex; align-items:center; justify-content:flex-end; gap:9px; }
-  .leader-role { font-size:12px; color:var(--muted); }
   .leader-entry { display:grid; place-items:center; flex:1; min-height:0; overflow:auto; padding:20px; background:var(--panel); }
   .leader-entry-card { width:min(100%, 390px); padding:clamp(16px, 5vw, 28px); border:1px solid var(--edge); border-radius:14px; background:#fff; }
   .leader-entry h1 { font-size:clamp(22px,3vw,28px); margin:0 0 9px; }
   .leader-entry p { margin:0 0 18px; color:var(--muted); font-size:13px; }
-  .leader-entry-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-  .leader-entry-actions button { white-space:normal; }
+  .leader-entry-form { display:grid; gap:9px; }
+  .leader-entry-form label { display:grid; gap:5px; font-size:13px; }
+  .leader-entry-form input { width:100%; min-width:0; border:1px solid #d9cbd9; border-radius:8px; padding:8px; color:var(--text); font:inherit; }
+  .leader-entry-form .leader-feedback-error { margin:0; color:#9a2637; }
   .leader-grid { display:grid; grid-template-columns:190px minmax(0,1fr) auto; flex:1; min-height:0; position:relative; }
-  .leader-sidebar { min-width:0; padding:19px 13px; background:var(--panel); border-right:1px solid var(--edge); overflow:auto; }
-  .desk[data-screen] .leader-new { width:100%; border:1px solid #d9cbd9; background:#fff; padding:9px 10px; text-align:left; border-radius:9px; color:var(--accent); font-weight:650; }
-  .leader-new:hover, .leader-example:hover, .leader-action:hover { background:var(--tint); }
-  .leader-sidebar h2 { margin:23px 6px 7px; font-size:11px; color:var(--muted); font-weight:650; }
-  .leader-history { display:grid; gap:3px; }
-  .desk[data-screen] .leader-history-button { border:0; background:none; border-radius:7px; padding:8px 7px; text-align:left; font-size:12px; color:var(--muted); min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .leader-history-button:hover, .leader-history-button[aria-current="true"] { background:var(--tint); color:var(--accent); }
+  .leader-sidebar { display:flex; flex-direction:column; min-width:0; min-height:0; padding:19px 13px; background:var(--panel); border-right:1px solid var(--edge); }
+  .desk[data-screen] .leader-new { width:100%; border:1px solid #d9cbd9; background:#fff; padding:8px 12px; text-align:left; border-radius:var(--radius-btn); color:var(--accent); font-weight:var(--fw-semibold); font-size:13px; transition:var(--t-btn); }
+  .leader-new:hover { background:var(--tint); border-color:var(--accent); }
+  .leader-sidebar h2 { margin:23px 6px 7px; font-size:11px; color:var(--muted); font-weight:600; }
+  .leader-history { display:grid; align-content:start; flex:1; min-height:0; overflow:auto; gap:3px; }
+  .desk[data-screen] .leader-history-button { border:0; background:none; border-radius:var(--radius-btn-sm); padding:7px 9px; text-align:left; font-size:12px; color:var(--muted); min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:var(--t-btn); }
+  .leader-history-button:hover, .leader-history-button[aria-current="true"] { background:var(--tint); color:var(--accent); font-weight:var(--fw-medium); }
   .leader-chat { display:flex; flex-direction:column; min-height:0; min-width:0; }
   .leader-thread { flex:1; min-height:0; overflow:auto; padding:22px clamp(16px,4.2vw,54px); }
   .leader-welcome { max-width:590px; margin:clamp(14px,7vh,77px) auto 16px; }
   .leader-welcome h1 { font-size:clamp(23px,3vw,38px); font-weight:700; line-height:1.23; margin:0 0 12px; letter-spacing:-.035em; }
   .leader-welcome p { color:var(--muted); margin:0 0 24px; }
   .leader-example-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-  .desk[data-screen] .leader-example { border:1px solid var(--edge); background:#fff; border-radius:10px; text-align:left; padding:11px 12px; font-size:13px; color:var(--text); }
+  .desk[data-screen] .leader-example { border:1px solid var(--edge); background:#fff; border-radius:11px; text-align:left; padding:11px 13px; font-size:13px; color:var(--text); transition:var(--t-btn); }
+  .leader-example:hover { background:var(--tint); border-color:var(--accent); }
   .leader-example span { color:var(--accent); margin-right:6px; }
   .leader-composer { margin:0 auto; padding:10px clamp(12px,3.2vw,40px) 16px; width:min(100%,750px); }
   .leader-input-row { display:flex; align-items:end; gap:8px; padding:8px; background:#fff; border:1px solid #d8cdd8; border-radius:12px; }
@@ -485,8 +501,10 @@ body.editing .btn{opacity:.85}
   .desk[data-screen] textarea { width:100%; background:#fff; color:var(--text); resize:vertical; }
   .leader-input-row textarea { border:0; outline:none; padding:6px 8px; min-height:44px; max-height:118px; }
   .leader-composer .leader-help { margin:6px 3px 0; color:var(--muted); font-size:11px; }
-  .desk[data-screen] .leader-primary { background:var(--accent); color:#fff; border:1px solid transparent; border-radius:8px; min-height:36px; padding:6px 13px; font-weight:650; white-space:nowrap; }
-  .leader-primary:hover:enabled { background:var(--accent-hover); }
+  .desk[data-screen] .leader-primary { background:var(--accent); color:#fff; border:1px solid transparent; border-radius:var(--radius-btn); min-height:36px; padding:6px 16px; font-weight:var(--fw-semibold); font-size:13px; white-space:nowrap; transition:var(--t-btn); }
+  .leader-primary:hover:enabled { background:var(--accent-hover); box-shadow:0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .leader-primary:active:enabled { transform:translateY(1px); }
+  .leader-primary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   .leader-exchange { max-width:660px; margin:0 auto 21px; }
   .leader-question { width:fit-content; max-width:90%; margin:0 0 14px auto; padding:8px 12px; background:var(--tint); border-radius:12px 12px 3px 12px; white-space:pre-wrap; overflow-wrap:anywhere; }
   .leader-answer { background:white; border:1px solid var(--edge); border-radius:12px; padding:14px; }
@@ -494,7 +512,9 @@ body.editing .btn{opacity:.85}
   .leader-answer-text { margin:8px 0; white-space:pre-line; overflow-wrap:anywhere; }
   .leader-run-status { margin:6px 0; color:var(--muted); font-size:12px; }
   .leader-answer-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:10px; }
-  .desk[data-screen] .leader-action { border:1px solid #d9cbd9; padding:6px 9px; border-radius:7px; background:#fff; color:var(--accent); font-size:12px; font-weight:650; }
+  .desk[data-screen] .leader-action { border:1px solid #d9cbd9; padding:6px 12px; border-radius:var(--radius-btn); background:#fff; color:var(--accent); font-size:12px; font-weight:var(--fw-semibold); transition:var(--t-btn); }
+  .leader-action:hover { background:var(--tint); border-color:var(--accent); }
+  .leader-action:active { transform:translateY(1px); }
   .leader-drawer { width:min(284px,30vw); min-width:225px; border-left:1px solid var(--edge); background:#fff; padding:17px 14px; overflow:auto; }
   .leader-drawer-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:14px; }
   .leader-drawer h2, .desk[data-screen] dialog h2 { font-size:16px; margin:0; }
@@ -507,6 +527,29 @@ body.editing .btn{opacity:.85}
   .desk[data-screen] dialog::backdrop { background:#241b2b73; }
   .desk[data-screen] dialog label { display:block; margin:12px 0 5px; }
   .desk[data-screen] dialog textarea { border:1px solid #d9cbd9; border-radius:8px; padding:8px; min-height:96px; }
+  .leader-account { position:relative; flex:none; min-width:0; margin-top:12px; }
+  .leader-account summary { display:flex; align-items:center; gap:9px; min-height:42px; padding:8px 10px; border-radius:10px; background:#eee8ed; cursor:pointer; list-style:none; }
+  .leader-account summary::-webkit-details-marker { display:none; }
+  .leader-account summary:hover, .leader-account[open] summary { background:#e8dee7; }
+  .leader-account-icon { flex:none; color:var(--accent); font:19px/1 "Segoe UI Symbol",sans-serif; }
+  .leader-account-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:600; }
+  .leader-account-arrow { margin-left:auto; color:var(--muted); font-size:11px; }
+  .leader-account[open] .leader-account-arrow { transform:rotate(180deg); }
+  .leader-extra-nav { position:absolute; z-index:4; inset:auto auto calc(100% + 6px) 0; width:max(100%, 216px); padding:8px; border:1px solid var(--edge); border-radius:15px; background:#fff; box-shadow:0 8px 24px #35223926; }
+  .leader-account:not([open]) > .leader-extra-nav { display:none; }
+  .leader-account-panel { display:grid; gap:3px; }
+  .leader-account-heading { overflow-wrap:anywhere; margin:0; padding:7px 9px 9px; border-bottom:1px solid var(--edge); font-size:13px; font-weight:600; }
+  .desk[data-screen] .leader-account-link { display:flex; align-items:center; gap:9px; width:100%; min-height:36px; padding:6px 10px; border:0; border-radius:var(--radius-btn-sm); background:none; color:var(--text); text-align:left; font-size:13px; transition:var(--t-btn); }
+  .desk[data-screen] .leader-account-link:hover, .desk[data-screen] .leader-account-link:focus-visible { background:var(--tint); }
+  .leader-account-next { margin-left:auto; color:var(--muted); font-size:16px; }
+  .leader-account-separator { height:1px; margin:1px 0; background:var(--edge); }
+  .leader-tool-modal { max-height:85dvh; overflow:auto; }
+  .leader-tool-form { display:grid; gap:6px; margin-top:10px; }
+  .leader-tool-form input { width:100%; min-width:0; border:1px solid #d9cbd9; border-radius:8px; color:var(--text); padding:8px; font:inherit; }
+  .leader-tool-results { display:grid; gap:8px; margin-top:12px; overflow-wrap:anywhere; }
+  .leader-tool-results:empty { margin-top:0; }
+  .leader-tool-results p { margin:0; white-space:pre-wrap; }
+  .leader-tool-results article { display:grid; gap:5px; padding:9px; border-bottom:1px solid var(--edge); }
   .leader-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:10px; }
   .leader-feedback-error { color:#9a2637; min-height:1.5em; margin:5px 0 0; font-size:12px; }
   .leader-notice { position:absolute; bottom:88px; right:15px; z-index:2; margin:0; background:#3d2c42; color:#fff; border-radius:8px; padding:7px 11px; box-shadow:0 4px 18px #2a1e2b32; }
@@ -521,12 +564,14 @@ body.editing .btn{opacity:.85}
     .toolbar .leader-zoom { order:-2; margin-left:0; }
     .toolbar .leader-zoom .tb-btn { padding:5px 8px; }
     .desk[data-screen] { border-radius:12px; }
-    .leader-top { padding:9px 11px; }
+    .leader-top { align-items:flex-start; padding:9px 11px; }
     .leader-grid { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); }
-    .leader-sidebar { display:flex; align-items:center; gap:7px; padding:7px 9px; border-right:0; border-bottom:1px solid var(--edge); min-height:0; }
+    .leader-sidebar { display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center; gap:7px; padding:7px 9px; border-right:0; border-bottom:1px solid var(--edge); }
     .desk[data-screen] .leader-new { width:auto; flex:none; padding:5px 7px; }
     .leader-sidebar h2 { margin:0; flex:none; }
     .leader-history { display:flex; overflow:auto; }
+    .leader-account { grid-column:1 / -1; margin:0; }
+    .leader-extra-nav { inset:calc(100% + 5px) 0 auto; width:auto; }
     .desk[data-screen] .leader-history-button { flex:0 0 auto; max-width:125px; }
     .leader-example-grid { grid-template-columns:1fr; }
     .leader-welcome { margin-top:16px; }
@@ -537,19 +582,17 @@ body.editing .btn{opacity:.85}
 <section class="desk" data-screen="员工对话工作台" data-group="员工" aria-label="员工对话工作台">
   <header class="leader-top">
     <div class="leader-name"><span class="leader-logo" aria-hidden="true">L</span><strong>Leaderagent</strong></div>
-    <div class="leader-identity">
-      <span class="leader-role" data-leader="identity">员工工作台 · 演示</span>
-      <button type="button" class="leader-action" data-act="sign-out" hidden>退出</button>
-    </div>
   </header>
   <div class="leader-entry" data-leader="entry">
     <div class="leader-entry-card">
       <h1>进入员工工作台</h1>
-      <p>选择演示账号。对话和反馈按账号保存在当前浏览器。</p>
-      <div class="leader-entry-actions">
-        <button type="button" class="leader-action" data-act="sign-in-a">教务员工甲（审核岗）</button>
-        <button type="button" class="leader-action" data-act="sign-in-b">教务员工乙</button>
-      </div>
+      <p>演示账号为 demo-a 或 demo-b，密码均为 Demo1234。对话和反馈保存在当前浏览器。</p>
+      <form class="leader-entry-form" data-leader="login">
+        <label>账号 <input data-act="username" name="username" autocomplete="off" required maxlength="32"></label>
+        <label>密码 <input data-act="password" name="password" type="password" autocomplete="off" required maxlength="128"></label>
+        <p class="leader-feedback-error" data-leader="login-error" role="status"></p>
+        <button type="submit" class="leader-primary" data-act="sign-in">登录</button>
+      </form>
     </div>
   </div>
   <div class="leader-grid" data-leader="workspace" hidden>
@@ -557,6 +600,27 @@ body.editing .btn{opacity:.85}
       <button type="button" class="leader-new" data-act="new-chat">＋ 新建对话</button>
       <h2>历史会话</h2>
       <div class="leader-history" data-leader="history"></div>
+      <details class="leader-account" data-leader="account-settings">
+        <summary data-act="account-settings">
+          <span class="leader-account-icon" aria-hidden="true">⚙</span>
+          <span class="leader-account-name" data-leader="identity">员工工作台</span>
+          <span class="leader-account-arrow" aria-hidden="true">⌃</span>
+        </summary>
+        <nav class="leader-extra-nav" aria-label="账号菜单">
+          <div class="leader-account-panel" data-leader="account-menu">
+            <p class="leader-account-heading" data-leader="account-heading">员工工作台</p>
+            <button type="button" class="leader-account-link" data-act="show-settings"><span class="leader-account-icon" aria-hidden="true">⚙</span>设置<span class="leader-account-next" aria-hidden="true">›</span></button>
+            <div class="leader-account-separator" aria-hidden="true"></div>
+            <button type="button" class="leader-account-link" data-act="sign-out">退出登录</button>
+          </div>
+          <div class="leader-account-panel" data-leader="settings-menu" hidden>
+            <button type="button" class="leader-account-link" data-act="back-account-menu"><span aria-hidden="true">‹</span>返回账号菜单</button>
+            <p class="leader-account-heading">设置</p>
+            <button type="button" class="leader-account-link" data-act="open-knowledge">知识库</button>
+            <button type="button" class="leader-account-link" data-act="open-memory">我的记忆</button>
+          </div>
+        </nav>
+      </details>
     </aside>
     <main class="leader-chat" aria-label="当前对话">
       <div class="leader-thread" data-leader="thread">
@@ -574,7 +638,7 @@ body.editing .btn{opacity:.85}
       </div>
       <form class="leader-composer" data-leader="composer">
         <div class="leader-input-row">
-          <textarea data-act="question" aria-label="输入问题" placeholder="输入你的问题…" rows="1"></textarea>
+          <textarea data-act="question" aria-label="输入问题" placeholder="输入你的问题…" rows="1" maxlength="4000"></textarea>
           <button type="submit" class="leader-primary" data-act="send" disabled>发送</button>
         </div>
         <p class="leader-help">Enter 发送 · Shift+Enter 换行</p>
@@ -590,13 +654,23 @@ body.editing .btn{opacity:.85}
     <form data-leader="feedback-form">
       <h2 id="leader-feedback-title">反馈问题</h2>
       <label for="leader-reason">反馈原因</label>
-      <textarea id="leader-reason" data-act="feedback-reason" rows="3" required maxlength="2000"></textarea>
+      <textarea id="leader-reason" data-act="feedback-reason" rows="3" required minlength="2" maxlength="1000"></textarea>
       <p class="leader-feedback-error" data-leader="feedback-error" role="status"></p>
       <div class="leader-dialog-actions">
         <button type="button" class="leader-action" data-act="cancel-feedback">取消</button>
         <button type="submit" class="leader-primary" data-act="submit-feedback" disabled>提交反馈</button>
       </div>
     </form>
+  </dialog>
+  <dialog class="leader-tool-modal" data-leader="tool-modal" aria-labelledby="leader-tool-title">
+    <h2 id="leader-tool-title" data-leader="tool-title"></h2>
+    <p class="leader-run-status" data-leader="tool-help"></p>
+    <form class="leader-tool-form" data-leader="tool-form" hidden></form>
+    <div class="leader-tool-results" data-leader="tool-results"></div>
+    <p class="leader-run-status" data-leader="tool-status" role="status" hidden></p>
+    <div class="leader-dialog-actions">
+      <button type="button" class="leader-action" data-act="close-tool">关闭</button>
+    </div>
   </dialog>
 </section>
 <script id="leader-demo-script">
@@ -614,6 +688,9 @@ body.editing .btn{opacity:.85}
   const history = node('history');
   const exchanges = node('exchanges');
   const entry = node('entry');
+  const login = node('login');
+  const username = action('username');
+  const password = action('password');
   const workspace = node('workspace');
   const draftQuestion = '家长想约线上试听，能直接排吗？我怎么回？';
   const checklistQuestion = '预约试听前要核对什么？';
@@ -662,6 +739,13 @@ body.editing .btn{opacity:.85}
   let feedbackAttempt;
   let returnToFeedback;
 
+  function feedbackRecord(account, turn, reason) {
+    return {
+      feedbackId: turn.feedback?.feedbackId ?? account.storageKey + '.feedback.' + turn.id,
+      reason
+    };
+  }
+
   function loadChats(account) {
     try {
       const stored = JSON.parse(localStorage.getItem(account.storageKey));
@@ -670,10 +754,12 @@ body.editing .btn{opacity:.85}
         title:chat.title,
         draft:'',
         turns:chat.turns.map(turn => {
-          if (turn.status === 'running') return { ...turn, status:'failed', text:'' };
-          if (turn.replyDraft) return turn;
-          const replyDraft = turn.text?.match(/^给家长的回复草稿\n([^\n]+)/u)?.[1];
-          return replyDraft ? { ...turn, replyDraft } : turn;
+          const restoredTurn = typeof turn.feedback === 'string' && turn.feedback
+            ? { ...turn, feedback:feedbackRecord(account, turn, turn.feedback) }
+            : turn;
+          if (restoredTurn.replyDraft) return restoredTurn;
+          const replyDraft = restoredTurn.text?.match(/^给家长的回复草稿\n([^\n]+)/u)?.[1];
+          return replyDraft ? { ...restoredTurn, replyDraft } : restoredTurn;
         })
       }]);
       return { chats:restored, lastChatId:stored.lastChatId };
@@ -700,12 +786,18 @@ body.editing .btn{opacity:.85}
     if (account && !accountSessions.has(id)) {
       const saved = loadChats(account);
       const chats = new Map(saved?.chats ?? (id === 'a' ? seededHistory() : []));
-      accountSessions.set(id, {
+      const restored = {
         account, chats,
         lastChatId:chats.has(saved?.lastChatId) ? saved.lastChatId : null,
         nextChat:Math.max(1, ...chats.keys()),
         nextTurn:Math.max(1, ...Array.from(chats.values()).flatMap(chat => chat.turns.map(turn => turn.id)))
-      });
+      };
+      accountSessions.set(id, restored);
+      for (const chat of chats.values()) {
+        for (const turn of chat.turns) {
+          if (turn.status === 'running') generate(restored, chat, turn);
+        }
+      }
     }
     session = accountSessions.get(id);
     try {
@@ -716,12 +808,51 @@ body.editing .btn{opacity:.85}
     }
     entry.hidden = Boolean(account);
     workspace.hidden = !account;
-    action('sign-out').hidden = !account;
-    node('identity').textContent = account ? account.name + ' · 演示' : '员工工作台 · 演示';
+    closeAccountMenu();
+    if (node('tool-modal').open) node('tool-modal').close();
+    node('identity').textContent = node('account-heading').textContent = account?.name ?? '员工工作台';
+    login.reset();
+    node('login-error').textContent = '';
     if (dialog.open) dialog.close();
     switchChat(session?.lastChatId ?? null, focus && Boolean(account));
-    if (!account && focus) action('sign-in-a').focus();
+    if (!account && focus) username.focus();
   }
+
+  const accountMenu = node('account-settings');
+
+  function showSettings(show) {
+    node('account-menu').hidden = show;
+    node('settings-menu').hidden = !show;
+  }
+
+  function closeAccountMenu() {
+    accountMenu.open = false;
+    showSettings(false);
+  }
+
+  action('account-settings').addEventListener('click', event => {
+    if (isEditing()) event.preventDefault();
+    else if (accountMenu.open) showSettings(false);
+  });
+  action('show-settings').addEventListener('click', () => {
+    if (isEditing()) return;
+    showSettings(true);
+    action('back-account-menu').focus();
+  });
+  action('back-account-menu').addEventListener('click', () => {
+    if (isEditing()) return;
+    showSettings(false);
+    action('show-settings').focus();
+  });
+  accountMenu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !accountMenu.open) return;
+    event.preventDefault();
+    closeAccountMenu();
+    action('account-settings').focus();
+  });
+  document.addEventListener('click', event => {
+    if (accountMenu.open && !accountMenu.contains(event.target) && !event.target.closest('[data-act=preview-changes]')) closeAccountMenu();
+  });
 
   function feedbackLabel(turn) {
     return turn.feedback ? '反馈已提交' : '反馈有误';
@@ -795,6 +926,11 @@ body.editing .btn{opacity:.85}
       if (turn.replyDraft) operations.append(button('复制回复草稿','copy-' + turn.id,'leader-action'));
       if (turn.source) operations.append(button('查看原文','source-' + turn.id,'leader-action'));
       operations.append(button(feedbackLabel(turn),'feedback-' + turn.id,'leader-action'));
+      operations.append(button('记住这点','remember-' + turn.id,'leader-action'));
+      if (turn.source && !sources[turn.source]?.error) {
+        operations.append(button('生成行动草稿','action-draft-' + turn.id,'leader-action'));
+        operations.append(button('沉淀为候选经验','candidate-' + turn.id,'leader-action'));
+      }
     }
     operations.hidden = !operations.childElementCount;
     return exchange;
@@ -863,7 +999,7 @@ body.editing .btn{opacity:.85}
     const tellCampus = campus ? '向' + campus + '教务' : '明确校区后，向对应教务';
     const text = [
       '办理步骤',
-      '1. 核对学员目标和可选时间。' + (campus && format ? '本次按' + campus + '、' + format + '试听核对。' : ''),
+      '1. 核对学员年级、科目诉求、试听形式和校区／线上条件、家长可选时段与联系方式。' + (campus && format ? '本次按' + campus + '、' + format + '试听核对。' : ''),
       '2. ' + tellCampus + '核实' + plan[0] + '。',
       '3. 预约确认后，再把' + plan[1] + '告知家长。',
       '',
@@ -980,9 +1116,9 @@ body.editing .btn{opacity:.85}
     feedbackTurn = turn;
     feedbackAttempt = '';
     returnToFeedback = trigger;
-    reason.value = turn.feedback || '';
+    reason.value = turn.feedback?.reason ?? '';
     node('feedback-error').textContent = '';
-    submit.disabled = !reason.value.trim();
+    submit.disabled = reason.value.trim().length < 2;
     dialog.showModal();
     reason.focus();
   }
@@ -1019,6 +1155,16 @@ body.editing .btn{opacity:.85}
     if (trigger.isConnected) announce(copied ? '回复草稿已复制' : '请选中回复草稿后手动复制。');
   }
 
+  login.addEventListener('submit', event => {
+    event.preventDefault();
+    if (isEditing() || session) return;
+    const user = username.value.trim().toLowerCase();
+    if (!/^demo-[ab]$/u.test(user) || password.value !== 'Demo1234') {
+      node('login-error').textContent = '账号或密码错误。';
+      return;
+    }
+    setAccount(user.slice(-1));
+  });
   question.addEventListener('input', () => { active.draft = question.value; updateSend(); });
   question.addEventListener('keydown', event => {
     if (isEditing() || event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
@@ -1042,23 +1188,24 @@ body.editing .btn{opacity:.85}
     generate(session, active, turn);
   });
   reason.addEventListener('input', () => {
-    submit.disabled = !reason.value.trim();
+    submit.disabled = reason.value.trim().length < 2;
     node('feedback-error').textContent = '';
   });
   node('feedback-form').addEventListener('submit', event => {
     event.preventDefault();
     const value = reason.value.trim();
-    if (isEditing() || !session || !feedbackTurn || !value) return;
+    if (isEditing() || !session || !feedbackTurn || value.length < 2 || value.length > 1000) return;
     if (value === '模拟提交失败' && feedbackAttempt !== value) {
       feedbackAttempt = value;
       node('feedback-error').textContent = '反馈暂时无法提交。你的内容已保留，可以重试。';
       return;
     }
-    if (!saveChats(session, feedbackTurn, value)) {
+    const feedback = feedbackRecord(session.account, feedbackTurn, value);
+    if (!saveChats(session, feedbackTurn, feedback)) {
       node('feedback-error').textContent = '反馈暂时无法提交。你的内容已保留，可以重试。';
       return;
     }
-    feedbackTurn.feedback = value;
+    feedbackTurn.feedback = feedback;
     if (returnToFeedback?.isConnected) returnToFeedback.textContent = feedbackLabel(feedbackTurn);
     dialog.close();
     announce('反馈已提交');
@@ -1072,8 +1219,6 @@ body.editing .btn{opacity:.85}
     const trigger = event.target.closest('[data-act]');
     if (!trigger || trigger.closest('.toolbar') || isEditing()) return;
     const key = trigger.dataset.act;
-    if (key === 'sign-in-a') return setAccount('a');
-    if (key === 'sign-in-b') return setAccount('b');
     if (key === 'sign-out') return setAccount();
     if (!session) return;
     if (key === 'new-chat') return switchChat();
@@ -1099,6 +1244,205 @@ body.editing .btn{opacity:.85}
     if (active.turns.some(row => row.status === 'running')) return;
     turn.retried = true;
     generate(session, active, turn);
+  });
+
+  const toolModal = node('tool-modal');
+  const toolTitle = node('tool-title');
+  const toolHelp = node('tool-help');
+  const toolForm = node('tool-form');
+  const toolResults = node('tool-results');
+  const toolStatus = node('tool-status');
+  let toolTrigger;
+
+  function setToolStatus(message = '') {
+    toolStatus.textContent = message;
+    toolStatus.hidden = !message;
+  }
+
+  function readDemoItems(kind) {
+    try {
+      return JSON.parse(localStorage.getItem(session.account.storageKey + '.' + kind)) || [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveDemoItems(kind, items) {
+    try {
+      localStorage.setItem(session.account.storageKey + '.' + kind, JSON.stringify(items));
+      return true;
+    } catch {
+      setToolStatus('浏览器暂时无法保存，输入内容已保留。');
+      return false;
+    }
+  }
+
+  function showTool(title, help, trigger) {
+    toolTitle.textContent = title;
+    toolHelp.textContent = help;
+    toolForm.hidden = true;
+    toolForm.replaceChildren();
+    toolForm.onsubmit = null;
+    toolResults.replaceChildren();
+    setToolStatus();
+    if (!toolModal.open) {
+      toolTrigger = trigger;
+      toolModal.showModal();
+    }
+  }
+
+  function showKnowledge(trigger) {
+    showTool('知识库', '搜索演示资料，可打开原文。', trigger);
+    const search = document.createElement('input');
+    search.dataset.act = 'knowledge-query';
+    search.placeholder = '搜索制度或案例';
+    search.setAttribute('aria-label', '搜索词');
+    search.required = true;
+    search.maxLength = 200;
+    const submit = button('搜索', 'knowledge-query-save', 'leader-primary');
+    submit.type = 'submit';
+    toolForm.hidden = false;
+    toolForm.append(search, submit);
+    toolForm.onsubmit = event => {
+      event.preventDefault();
+      if (isEditing()) return;
+      const query = search.value.trim();
+      const matches = Object.entries(sources).filter(([key, source]) =>
+        query && ['checklist','online','offline'].includes(key) &&
+        [source.title, source.scope, source.lead, source.highlight, source.tail].join(' ').includes(query));
+      toolResults.replaceChildren();
+      setToolStatus(matches.length ? '' : '暂无匹配资料。');
+      for (const [key, source] of matches) {
+        const row = child(toolResults, 'article', '', '');
+        child(row, 'strong', '', source.title);
+        child(row, 'p', 'leader-source-version', source.version);
+        const preview = button('查看原文', 'knowledge-source-' + key, 'leader-action');
+        preview.onclick = () => {
+          if (isEditing() || row.querySelector('.leader-source')) return;
+          const excerpt = child(row, 'p', 'leader-source', source.lead);
+          child(excerpt, 'mark', '', source.highlight);
+          excerpt.append(source.tail);
+          preview.hidden = true;
+        };
+        row.append(preview);
+      }
+    };
+    search.focus();
+  }
+
+  function showMemories(trigger, saved = false) {
+    showTool('我的记忆', '只展示当前账号保存的记忆。', trigger);
+    const memories = readDemoItems('memory');
+    setToolStatus(memories.length ? (saved ? '记忆已保存。' : '') : '还没有保存记忆。');
+    for (const item of memories) {
+      const row = child(toolResults, 'article', '', '');
+      child(row, 'p', '', item.text);
+      if (session.chats.has(item.chatId)) {
+        const source = button('回到来源对话', 'memory-source-' + item.id, 'leader-action');
+        source.onclick = () => {
+          if (isEditing()) return;
+          toolModal.close();
+          switchChat(item.chatId);
+        };
+        row.append(source);
+      }
+    }
+  }
+
+  function showTextForm(title, help, label, actionKey, submitLabel, trigger, save) {
+    showTool(title, help, trigger);
+    const textarea = document.createElement('textarea');
+    textarea.dataset.act = actionKey;
+    textarea.setAttribute('aria-label', label);
+    textarea.placeholder = label;
+    textarea.rows = 4;
+    textarea.maxLength = 1000;
+    textarea.required = true;
+    const submit = button(submitLabel, actionKey + '-save', 'leader-primary');
+    submit.type = 'submit';
+    toolForm.hidden = false;
+    toolForm.append(textarea, submit);
+    const minimum = actionKey === 'candidate-summary' ? 2 : 1;
+    const update = () => { submit.disabled = textarea.value.trim().length < minimum; };
+    textarea.addEventListener('input', () => { setToolStatus(); update(); });
+    update();
+    toolForm.onsubmit = event => {
+      event.preventDefault();
+      if (!isEditing() && !submit.disabled) save(textarea.value.trim());
+    };
+    textarea.focus();
+  }
+
+  function showActionDraft(turn, trigger) {
+    showTool('行动草稿', '核对内容后可复制，跟进人和完成时间由你填写。', trigger);
+    const lines = turn.text.split('\n');
+    const steps = lines.filter(line => /^\d+\./.test(line));
+    const tasks = (steps.length ? steps : lines.slice(0, 1)).map(line => '- [ ] ' + line.replace(/^\d+\.\s*/, ''));
+    const text = [...tasks, '', '已核对：___', '待确认：___', '跟进人：___', '计划完成时间：___'].join('\n');
+    child(toolResults, 'p', '', text);
+    setToolStatus();
+    const copy = button('复制行动草稿', 'copy-action-draft', 'leader-action');
+    copy.onclick = async () => {
+      if (isEditing()) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        setToolStatus('行动草稿已复制。');
+      } catch {
+        setToolStatus('可选中草稿后手动复制。');
+      }
+    };
+    toolResults.append(copy);
+  }
+
+  function showCandidate(turn, trigger) {
+    const saved = readDemoItems('candidates').find(item => item.answerId === turn.id);
+    if (saved) {
+      showTool('候选经验', '已保存 · 待审核', trigger);
+      child(toolResults, 'p', '', saved.text);
+      child(toolResults, 'p', 'leader-source-version', '依据：' + sources[saved.source].title);
+      return;
+    }
+    showTextForm('沉淀为候选经验', '依据：' + sources[turn.source].title + '。提交前请去掉姓名、电话等个人信息。',
+      '填写脱敏经验摘要', 'candidate-summary', '提交候选', trigger, text => {
+        const items = readDemoItems('candidates');
+        if (!saveDemoItems('candidates', [...items, { answerId: turn.id, source: turn.source, text }])) return;
+        showCandidate(turn, trigger);
+      });
+  }
+
+  function previewAccountMenu() {
+    if (isEditing() || toolModal.open || dialog.open) return;
+    setAccount('a', false);
+    const initial = [...session.chats].find(([, chat]) => chat.turns.some(turn => turn.source === 'checklist'));
+    if (initial) switchChat(initial[0], false);
+    accountMenu.open = true;
+  }
+  action('preview-changes').addEventListener('click', previewAccountMenu);
+  action('close-tool').addEventListener('click', () => toolModal.close());
+  toolModal.addEventListener('close', () => {
+    if (toolTrigger?.isConnected) toolTrigger.focus();
+    toolTrigger = undefined;
+  });
+  document.addEventListener('click', event => {
+    const trigger = event.target.closest('[data-act]');
+    if (!trigger || !session || isEditing()) return;
+    const key = trigger.dataset.act;
+    if (key === 'open-knowledge' || key === 'open-memory') {
+      closeAccountMenu();
+      const accountTrigger = action('account-settings');
+      return key === 'open-knowledge' ? showKnowledge(accountTrigger) : showMemories(accountTrigger);
+    }
+    const match = /^(remember|candidate|action-draft)-(\d+)$/.exec(key);
+    if (!match) return;
+    const turn = active.turns.find(item => item.id === Number(match[2]));
+    if (!turn) return;
+    if (match[1] === 'action-draft') return showActionDraft(turn, trigger);
+    if (match[1] === 'candidate') return showCandidate(turn, trigger);
+    showTextForm('记住这点', '保存到我的记忆。', '填写想记住的内容', 'memory-content', '保存记忆', trigger, text => {
+      const items = readDemoItems('memory');
+      if (!saveDemoItems('memory', [{ id: Date.now(), chatId: activeId, text }, ...items])) return;
+      showMemories(trigger, true);
+    });
   });
 
   const stage = document.querySelector('#stage');
@@ -1139,7 +1483,7 @@ body.editing .btn{opacity:.85}
 
   window.addEventListener('DOMContentLoaded', () => {
     window.UIKit.setCanvasZoomHandler(info => {
-      if (!info.event.target.closest('.leader-canvas') || dialog.open) return false;
+      if (!info.event.target.closest('.leader-canvas') || dialog.open || toolModal.open) return false;
       zoomTo(scale * info.factor, info);
       return true;
     });

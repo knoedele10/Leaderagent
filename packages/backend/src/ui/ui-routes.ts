@@ -9,6 +9,7 @@ import { leaderClient } from './client-leader.js'
 import { adminClient } from './client-admin.js'
 import { cardsClient } from './client-cards.js'
 import { memoryClient } from './client-memory.js'
+import { settingsClient } from './client-settings.js'
 import { traceClient } from './client-trace.js'
 import { workbenchCss } from './styles.js'
 import { workbenchHtml, workbenchIcon } from './template.js'
@@ -26,6 +27,7 @@ const resources = new Map<string, { type: string; body: string }>([
   ['/app/admin.js', { type: 'text/javascript; charset=utf-8', body: adminClient }],
   ['/app/cards.js', { type: 'text/javascript; charset=utf-8', body: cardsClient }],
   ['/app/trace.js', { type: 'text/javascript; charset=utf-8', body: traceClient }],
+  ['/app/settings.js', { type: 'text/javascript; charset=utf-8', body: settingsClient }],
   ['/app/memory.js', { type: 'text/javascript; charset=utf-8', body: memoryClient }],
   ['/app/icon.svg', { type: 'image/svg+xml; charset=utf-8', body: workbenchIcon }],
 ])

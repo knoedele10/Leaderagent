@@ -28,14 +28,20 @@ function supportsImageModel(modelId: string): boolean {
   return /vl|vision|llava|minicpm-v/i.test(modelId)
 }
 
-export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): ModelGateway {
-  const config = loadModelGatewayConfig(overrides)
-  const localEndpoint = isLocalEndpointUrl(config.baseUrl)
-  const remoteConfigured = Boolean(config.baseUrl && (config.apiKey || localEndpoint))
+export function createModelGateway(
+  overridesOrResolver?: Partial<ModelGatewayConfig> | (() => ModelGatewayConfig),
+): ModelGateway {
+  const staticConfig = typeof overridesOrResolver === 'function' ? undefined : loadModelGatewayConfig(overridesOrResolver)
+  let cachedLocalModels: { url: string; fetchedAt: number; models: ModelDescriptor[] } | null = null
 
-  let cachedLocalModels: { fetchedAt: number; models: ModelDescriptor[] } | null = null
+  const state = () => {
+    const config = typeof overridesOrResolver === 'function' ? overridesOrResolver() : staticConfig!
+    const localEndpoint = isLocalEndpointUrl(config.baseUrl)
+    const remoteConfigured = Boolean(config.baseUrl && (config.apiKey || localEndpoint) && config.modelId !== LOCAL_FALLBACK_MODEL_ID)
+    return { config, localEndpoint, remoteConfigured }
+  }
 
-  const buildHeaders = (): Record<string, string> => {
+  const buildHeaders = (config: ModelGatewayConfig): Record<string, string> => {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     }
@@ -45,17 +51,17 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
     return headers
   }
 
-  const resolveRequestModel = (requestedModelId?: string): string => {
+  const resolveRequestModel = (config: ModelGatewayConfig, requestedModelId?: string): string => {
     if (requestedModelId && requestedModelId !== LOCAL_FALLBACK_MODEL_ID) {
       return requestedModelId
     }
     return config.modelId === LOCAL_FALLBACK_MODEL_ID ? 'qwen2.5:7b' : config.modelId
   }
 
-  const discoverLocalModels = async (): Promise<ModelDescriptor[]> => {
+  const discoverLocalModels = async (config: ModelGatewayConfig, localEndpoint: boolean): Promise<ModelDescriptor[]> => {
     if (!config.baseUrl || !localEndpoint) return []
     const now = Date.now()
-    if (cachedLocalModels && now - cachedLocalModels.fetchedAt < LOCAL_MODELS_CACHE_MS) {
+    if (cachedLocalModels && cachedLocalModels.url === config.baseUrl && now - cachedLocalModels.fetchedAt < LOCAL_MODELS_CACHE_MS) {
       return cachedLocalModels.models
     }
 
@@ -64,7 +70,7 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
         method: 'GET', headers: config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {},
         signal: AbortSignal.timeout(1500),
       }, true)
-      if (!res.ok) return cachedLocalModels?.models ?? []
+      if (!res.ok) return cachedLocalModels?.url === config.baseUrl ? cachedLocalModels.models : []
 
       const payload = (await res.json()) as { data?: Array<{ id?: string }> }
       const discovered: ModelDescriptor[] = []
@@ -82,29 +88,31 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
       }
 
       if (discovered.length > 0) {
-        cachedLocalModels = { fetchedAt: now, models: discovered }
+        cachedLocalModels = { url: config.baseUrl, fetchedAt: now, models: discovered }
       }
       return discovered
     } catch {
-      return cachedLocalModels?.models ?? []
+      return cachedLocalModels?.url === config.baseUrl ? cachedLocalModels.models : []
     }
   }
 
   return {
     canUseLocalModel() {
+      const { config, localEndpoint } = state()
       return localEndpoint && /^https?:\/\//i.test(config.baseUrl ?? '')
     },
     isRemoteConfigured(): boolean {
-      return remoteConfigured
+      return state().remoteConfigured
     },
 
     async getCatalog(): Promise<ModelCatalogResponse> {
+      const { config, localEndpoint, remoteConfigured } = state()
       const models: ModelDescriptor[] = []
       const seen = new Set<string>()
 
       if (remoteConfigured) {
         if (localEndpoint) {
-          const discovered = await discoverLocalModels()
+          const discovered = await discoverLocalModels(config, localEndpoint)
           for (const item of discovered) {
             if (!seen.has(item.id)) {
               seen.add(item.id)
@@ -142,11 +150,12 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
     },
 
     async completeJson<T>(params: JsonCompletionParams): Promise<T | null> {
+      const { config, localEndpoint, remoteConfigured } = state()
       if (!remoteConfigured || !config.baseUrl) {
         return null
       }
 
-      const targetModel = resolveRequestModel(params.modelId)
+      const targetModel = resolveRequestModel(config, params.modelId)
       const effectiveSystem = /qwen3/i.test(targetModel)
         ? `${params.systemPrompt}\n/no_think`
         : params.systemPrompt
@@ -165,7 +174,7 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
           bodyObj.response_format = { type: 'json_object' }
         }
         return sendModel(normalizeChatCompletionsEndpoint(config.baseUrl!), {
-          method: 'POST', headers: buildHeaders(), body: JSON.stringify(bodyObj), signal: params.signal,
+          method: 'POST', headers: buildHeaders(config), body: JSON.stringify(bodyObj), signal: params.signal,
         }, localEndpoint)
       }
 
@@ -186,18 +195,19 @@ export function createModelGateway(overrides?: Partial<ModelGatewayConfig>): Mod
     },
 
     async streamText(params: TextStreamParams): Promise<string | null> {
+      const { config, localEndpoint, remoteConfigured } = state()
       if (!remoteConfigured || !config.baseUrl) {
         return null
       }
 
-      const targetModel = resolveRequestModel(params.modelId)
+      const targetModel = resolveRequestModel(config, params.modelId)
       const effectiveSystem = /qwen3/i.test(targetModel)
         ? `${params.systemPrompt}\n/no_think`
         : params.systemPrompt
 
       const response = await sendModel(normalizeChatCompletionsEndpoint(config.baseUrl), {
         method: 'POST',
-        headers: buildHeaders(),
+        headers: buildHeaders(config),
         body: JSON.stringify({
           model: targetModel,
           temperature: 0.3,

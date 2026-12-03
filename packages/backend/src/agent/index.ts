@@ -19,6 +19,15 @@ export {
   type ModelGatewayConfig,
   type TextStreamParams,
 } from './model-gateway.js'
+export {
+  createModelSettingsStore,
+  MODEL_PROVIDERS,
+  ModelSettingsValidationError,
+  type AdminModelSettingsView,
+  type ModelProviderId,
+  type ModelSettingsInput,
+  type ModelSettingsStore,
+} from './model-settings.js'
 export type { BusinessRecord, BusinessRecordInquiry, BusinessRecordLookupResult, BusinessRecordPort } from './business-records.js'
 export { analyzeTurn, type RealtimeQueryKind, type TurnIntent, type UnderstandResult } from './understand.js'
 

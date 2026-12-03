@@ -1,6 +1,7 @@
 export const adminClient = String.raw`
 import { actionbar, badge, button, dateLabel, field, formAction, formWith, item, node, notice, pathId, roleLabel } from '/app/dom.js';
 import { cardsSection } from '/app/cards.js';
+import { settingsSection } from '/app/settings.js';
 
 const routeOptions = [
   ['auto', '自动判别（推荐）'], ['kb_policy', '制度规则 (KB)'], ['kb_case', '实战案例 (KB)'],
@@ -27,6 +28,7 @@ async function readEntryFiles(entry, out) {
 export function adminSection({ api, signal, user, dialogs }) {
   const wrap = node('div', null, 'stack');
   const cards = cardsSection({ api, signal, dialogs });
+  const settings = settingsSection({ api, signal });
   const grid = node('div', null, 'panel-grid');
   const materials = node('section', null, 'stack'), accounts = node('section', null, 'stack');
   const queue = [], queueBox = node('div', null, 'stack'), list = node('div', null, 'stack'), users = node('div', null, 'stack');
@@ -45,7 +47,7 @@ export function adminSection({ api, signal, user, dialogs }) {
     drop, picker, paste, stepsBar, actionbar(runBtn, clearBtn), queueBox, report, node('h3', '最近导入记录'), list);
   accounts.append(node('h2', '账号维护'), users);
   grid.append(materials, accounts);
-  wrap.append(cards.wrap, grid);
+  wrap.append(settings.wrap, cards.wrap, grid);
 
   function setStep(el, text, tone) { el.textContent = text; if (tone) el.dataset.tone = tone; else delete el.dataset.tone; }
   function renderQueue() {
@@ -199,6 +201,6 @@ export function adminSection({ api, signal, user, dialogs }) {
   }
   const loadMaterials = loader(list, materialsPath, 'materials', '暂无资料记录。', materialRow);
   const loadUsers = loader(users, usersPath, 'users', '暂无账号。', userRow);
-  return { wrap, refresh: () => Promise.all([cards.refresh(), loadMaterials(), loadUsers()]) };
+  return { wrap, refresh: () => Promise.all([settings.refresh(), cards.refresh(), loadMaterials(), loadUsers()]) };
 }
 `;

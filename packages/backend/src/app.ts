@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import type { LoginRequest, RegisterRequest } from '@leader/shared'
-import { createAgentRuntime, type AgentRuntime, type ModelGateway } from './agent/index.js'
+import { createAgentRuntime, createModelGateway, createModelSettingsStore, type AgentRuntime, type ModelGateway } from './agent/index.js'
 import { AuthService, buildClearSessionCookie, buildSessionCookie } from './auth/index.js'
 import { createBrainBridge, type BrainBridge } from './brain-bridge/index.js'
 import { attachBrainKnowledgeSync, openLiveKnowledge } from './knowledge-adapter/live-knowledge.js'
@@ -76,9 +76,11 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     ? attachBrainKnowledgeSync(rawBrain, liveKnowledge)
     : { brain: rawBrain, sync: undefined }
   const ops = new OpsStore(store.db)
-  const adminRoutes = createAdminRoutes({ store, ops, brain, liveKnowledge, syncKnowledge })
+  const modelSettings = createModelSettingsStore({ dbPath })
+  const gateway = options.gateway ?? createModelGateway(() => modelSettings.getGatewayConfig())
+  const adminRoutes = createAdminRoutes({ store, ops, brain, liveKnowledge, syncKnowledge, modelSettings })
   const reviewRoutes = createReviewRoutes(ops, brain)
-  const agent = options.agent ?? createAgentRuntime({ knowledge, brain, gateway: options.gateway })
+  const agent = options.agent ?? createAgentRuntime({ knowledge, brain, gateway })
   const runService = new RunService(store, agent, {
     knowledgeMode,
     ...(options.runTimeoutMs !== undefined ? { runTimeoutMs: options.runTimeoutMs } : {}),

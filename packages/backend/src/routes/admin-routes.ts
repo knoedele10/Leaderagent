@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { AccountStatus, AuthUser, UserRole } from '@leader/shared'
+import type { AuthUser, AccountStatus, UserRole } from '@leader/shared'
+import type { ModelSettingsStore } from '../agent/index.js'
 import { hashPassword } from '../auth/index.js'
 import { MAX_MATERIAL_BYTES, type BrainBridge, type BrainMaterialKind } from '../brain-bridge/index.js'
 import type { KnowledgeSyncOutcome, LiveKnowledgeRuntime } from '../knowledge-adapter/live-knowledge.js'
@@ -8,6 +9,7 @@ import type { WorkbenchStore } from '../store/index.js'
 import type { StoredMaterial, OpsStore } from '../store/ops-store.js'
 import { createAdminBrainRoutes } from './admin-brain.js'
 import { ingestSmartMaterial, SMART_KINDS } from './admin-distill.js'
+import { createAdminSettingsRoutes } from './admin-settings.js'
 import { boundedText, conflict, invalid, missing, offline, readMaterial, readOpsJson, segment, sendOps } from './ops-http.js'
 
 const mapping = { policy: 'document', meeting: 'interview', chat_log: 'chat_log', other: 'document' } as const
@@ -22,12 +24,14 @@ function materialText(payload: Record<string, unknown>): string {
 const publicMaterial = ({ sourceId: _internal, error, ...item }: StoredMaterial) => ({ ...item, ...(error ? { error } : {}) })
 
 export function createAdminRoutes({
-  store, ops, brain, liveKnowledge, syncKnowledge,
+  store, ops, brain, liveKnowledge, syncKnowledge, modelSettings,
 }: {
   store: WorkbenchStore; ops: OpsStore; brain: BrainBridge
   liveKnowledge?: LiveKnowledgeRuntime; syncKnowledge?: () => Promise<KnowledgeSyncOutcome>
+  modelSettings?: ModelSettingsStore
 }) {
   const handleBrain = createAdminBrainRoutes({ store, brain, liveKnowledge })
+  const handleSettings = createAdminSettingsRoutes(modelSettings)
   async function process(record: StoredMaterial, text?: string) {
     if (!ops.claimMaterial(record.id)) return conflict('素材正在处理或已处理。')
     try {
@@ -57,6 +61,7 @@ export function createAdminRoutes({
   return async (req: IncomingMessage, res: ServerResponse, url: URL, actor: AuthUser): Promise<void> => {
     const path = url.pathname
     const method = req.method
+    if (await handleSettings(req, res, path)) return
     if (await handleBrain(req, res, path, actor)) return
     if (method === 'GET' && path === '/api/admin/users') {
       const q = (url.searchParams.get('q') ?? '').toLowerCase()

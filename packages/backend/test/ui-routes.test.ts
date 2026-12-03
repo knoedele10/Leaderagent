@@ -24,7 +24,8 @@ test('serves the same-origin workbench with a strict CSP and an exact asset allo
   assert.doesNotMatch(html, /(?:Leader|Admin|Employee)@|\bonclick=/i)
   assert.ok([...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].every(match => !match[1]?.trim()))
   const assets = ['/app/app.js', '/app/chat.js', '/app/ops.js', '/app/dom.js', '/app/stream.js', '/app/dialogs.js',
-    '/app/leader.js', '/app/admin.js', '/app/cards.js', '/app/trace.js', '/app/memory.js', '/app/styles.css', '/app/icon.svg']
+    '/app/leader.js', '/app/admin.js', '/app/cards.js', '/app/trace.js', '/app/settings.js', '/app/memory.js',
+    '/app/styles.css', '/app/icon.svg']
   for (const path of assets) {
     const res = await request(path)
     assert.equal(res.status, 200)

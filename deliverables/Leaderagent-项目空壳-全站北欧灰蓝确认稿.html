@@ -543,9 +543,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 <div class="leader-theme-review no-drag" data-leader="theme-review" role="group" aria-label="项目空壳导航">
   <div class="leader-theme-control" role="group" aria-label="本次改动">
     <span>本次改动</span>
-    <button type="button" class="tb-btn" data-act="preview-knowledge-search">知识库搜索</button>
-    <button type="button" class="tb-btn" data-act="preview-personal-memory">个人记忆</button>
-    <button type="button" class="tb-btn" data-act="preview-experience-candidate">候选经验</button>
+    <button type="button" class="tb-btn" data-act="preview-nord-workbench">北欧灰蓝工作台</button>
   </div>
   <select class="tb-btn" data-act="preview-changes" aria-label="页面目录">
     <option value="" disabled selected>页面目录</option>
@@ -2293,9 +2291,7 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
     viewPicker.value = '';
     openReview(view);
   });
-  action('preview-knowledge-search').addEventListener('click', () => openReview('knowledge'));
-  action('preview-personal-memory').addEventListener('click', () => openReview('remember'));
-  action('preview-experience-candidate').addEventListener('click', () => openReview('candidate'));
+  action('preview-nord-workbench').addEventListener('click', () => openReview('conversation'));
 
   action('close-tool').addEventListener('click', () => toolModal.close());
   toolModal.addEventListener('close', () => {
@@ -2396,18 +2392,18 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
   resize.observe(canvas);
   zoomTo(1);
   let savedAccount;
-  let showEmployeeTools = false;
+  let showNordWorkbench = false;
   try {
     savedAccount = localStorage.getItem(accountKey);
-    const employeeToolsKey = accountKey + '.employee-tools-preview';
-    if (!localStorage.getItem(employeeToolsKey)) {
-      showEmployeeTools = true;
-      localStorage.setItem(employeeToolsKey, '1');
+    const nordWorkbenchKey = accountKey + '.nord-workbench-preview';
+    if (!localStorage.getItem(nordWorkbenchKey)) {
+      showNordWorkbench = true;
+      localStorage.setItem(nordWorkbenchKey, '1');
     }
   } catch {
     // An account can always be chosen for the current visit.
   }
-  if (showEmployeeTools) openReview('knowledge');
+  if (showNordWorkbench) openReview('conversation');
   else setAccount(savedAccount, false);
 })();
 </script>

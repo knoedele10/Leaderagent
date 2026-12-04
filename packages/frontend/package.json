@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "tsc"
+    "build": "tsc",
+    "start": "node serve.mjs"
   },
   "dependencies": {
     "@leader/shared": "*"

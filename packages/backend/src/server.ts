@@ -1,34 +1,29 @@
-import { createServer } from 'node:http'
-import { createAgentRuntime } from './agent/index.js'
-import { createMockKnowledgePort } from './knowledge-adapter/mock.js'
-import { resolveWorkbenchDbPath } from './store/index.js'
+import { startWorkbenchServer } from './app.js'
 
-const port = Number(process.env.PORT ?? 3001)
-const host = process.env.HOST ?? '127.0.0.1'
+const host = process.env.HOST?.trim() || '127.0.0.1'
+const configuredMode = process.env.KNOWLEDGE_MODE ?? process.env.WORKBENCH_KNOWLEDGE_MODE
+const knowledgeMode = configuredMode === 'service' || configuredMode === 'mock' ? configuredMode : undefined
+const localHost = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+const demoAccounts = process.env.WORKBENCH_SEED_DEFAULT_USERS === 'true'
+  && process.env.NODE_ENV !== 'production' && localHost
 
-const runtime = createAgentRuntime({
-  knowledge: createMockKnowledgePort(),
+// Use app-owned live KnowledgeService so readiness, formal imports and Python synchronization share one adapter.
+const running = await startWorkbenchServer({
+  host, ...(knowledgeMode ? { knowledgeMode } : {}), seedDefaultUsers: demoAccounts,
 })
+console.log(`@leader/backend listening at ${running.baseUrl} (demo accounts: ${demoAccounts ? 'enabled' : 'off'})`)
 
-const server = createServer((req, res) => {
-  if (req.method === 'GET' && req.url === '/api/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(
-      JSON.stringify({
-        ok: true,
-        service: '@leader/backend',
-        knowledgeMode: 'mock',
-        workbenchDb: resolveWorkbenchDbPath(),
-        agentReady: Boolean(runtime.knowledge),
-      }),
-    )
-    return
+let closing = false
+const handleSignal = async () => {
+  if (closing) return
+  closing = true
+  try {
+    await running.close()
+  } catch (error) {
+    console.error(error)
+    process.exitCode = 1
   }
+}
 
-  res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' })
-  res.end(JSON.stringify({ error: { code: 'NOT_FOUND', message: '路由尚未实现。' } }))
-})
-
-server.listen(port, host, () => {
-  console.log(`@leader/backend bootstrap listening at http://${host}:${port}`)
-})
+process.on('SIGINT', handleSignal)
+process.on('SIGTERM', handleSignal)

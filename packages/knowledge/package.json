@@ -14,6 +14,12 @@
     "build": "tsc",
     "test": "node --import tsx --test test/*.test.ts",
     "knowledge:init": "tsx src/import-knowledge.ts --init",
-    "knowledge:import": "tsx src/import-knowledge.ts"
+    "knowledge:import": "tsx src/import-knowledge.ts",
+    "knowledge:publish": "tsx src/import-knowledge.ts --publish",
+    "knowledge:restore": "tsx src/import-knowledge.ts --restore",
+    "knowledge:withdraw": "tsx src/import-knowledge.ts --withdraw",
+    "knowledge:rules": "tsx src/stage-rules.ts",
+    "knowledge:search": "tsx src/search-knowledge.ts",
+    "knowledge:pilot-check": "tsx src/check-pilot.ts"
   }
 }

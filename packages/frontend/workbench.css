@@ -114,7 +114,7 @@ body {
 .desk[data-screen] .leader-example:hover { background:var(--tint); border-color:var(--accent-outline); }
 .leader-example span[aria-hidden] { color:var(--accent); flex:none; }
 .leader-composer { flex:none; margin:0 auto; padding:4px clamp(12px,3.2vw,38px) 18px; width:min(100%,844px); }
-.leader-input-row { padding:9px 11px 10px; background:var(--surface); border:1px solid var(--edge); border-radius:16px; box-shadow:var(--soft-shadow); }
+.leader-input-row { position:relative; padding:9px 11px 10px; background:var(--surface); border:1px solid var(--edge); border-radius:16px; box-shadow:var(--soft-shadow); }
 .leader-input-row:focus-within { border-color:var(--focus); box-shadow:0 0 0 1px var(--focus), var(--soft-shadow); }
 .desk[data-screen] textarea { width:100%; background:var(--surface); color:var(--text); resize:vertical; }
 .desk[data-screen] :is(textarea, .leader-tool-form input)::placeholder { color:var(--muted); opacity:1; }
@@ -124,6 +124,41 @@ body {
   field-sizing:content;
 }
 .leader-composer-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.leader-model-picker { min-width:0; max-width:min(270px, 65%); }
+.desk[data-screen] .leader-model-trigger {
+  display:inline-flex; align-items:center; gap:7px; min-height:34px; max-width:100%; padding:5px 8px;
+  border:1px solid var(--edge); border-radius:8px; background:var(--bg-paper); color:var(--text);
+  font-size:13px; font-weight:650; text-align:start;
+}
+.desk[data-screen] .leader-model-trigger:is(:hover:enabled, [aria-expanded="true"]) {
+  border-color:var(--accent-outline); background:var(--tint); color:var(--accent);
+}
+.leader-model-trigger span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.leader-model-trigger svg {
+  width:16px; height:16px; flex:none; fill:none; stroke:var(--accent);
+  stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round;
+}
+.leader-model-trigger svg:last-child { width:13px; height:13px; }
+.leader-model-trigger[aria-expanded="true"] svg:last-child { transform:rotate(180deg); }
+.leader-model-panel {
+  position:absolute; z-index:4; inset:auto auto calc(100% + 7px) 0; width:min(274px, calc(100vw - 48px));
+  max-height:min(270px, calc(100dvh - 170px)); overflow:auto; padding:7px;
+  border-radius:13px; background:var(--surface); box-shadow:var(--floating-shadow);
+}
+.leader-model-heading, .leader-model-status { padding:4px 7px; margin:0; font-size:12px; color:var(--muted); }
+.leader-model-heading { font-weight:650; }
+.desk[data-screen] .leader-model-option {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:38px; width:100%;
+  padding:7px 9px; border:0; border-radius:8px; background:transparent; color:var(--text);
+  text-align:start; font-size:14px; overflow-wrap:anywhere;
+}
+.desk[data-screen] .leader-model-option:is(:hover, :focus-visible) { background:var(--wash); outline-offset:-2px; }
+.desk[data-screen] .leader-model-option[aria-checked="true"] { background:var(--tint); color:var(--accent); }
+.leader-model-option[aria-checked="true"]::after {
+  content:""; width:6px; height:10px; flex:none; margin-inline:4px 2px;
+  border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-1px) rotate(45deg);
+}
+.leader-key-hint { margin-inline-start:auto; }
 .desk[data-screen] .leader-composer .leader-send { display:grid; place-items:center; width:40px; height:40px; padding:0; border-radius:11px; }
 .leader-composer .leader-help { margin:6px 3px 0; color:var(--muted); font-size:11px; }
 .desk[data-screen] .leader-primary { background:var(--color-primary); color:var(--color-primary-content); border:1px solid transparent; border-radius:7px; min-height:36px; padding:6px 13px; font-weight:650; white-space:nowrap; }
@@ -288,6 +323,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   .leader-top { height:54px; padding-inline:10px; }
   .leader-example-grid { grid-template-columns:1fr; }
   .leader-composer { padding-bottom:max(10px, env(safe-area-inset-bottom)); }
+}
+@media(max-width:560px), (pointer:coarse) {
+  .leader-composer .leader-key-hint { display:none; }
+  .desk[data-screen] .leader-model-trigger { min-height:40px; }
 }
 @media(max-width:720px) and (max-height:500px) {
   .leader-sidebar { padding-block:8px; }

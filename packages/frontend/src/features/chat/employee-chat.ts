@@ -3,6 +3,7 @@ import { ApiRequestError, subscribeRunEvents, workbenchApi } from '../../api/cli
 import { actionButton, element, requiredElement } from '../../components/workbench-dom.js'
 import { bindAnswerDetails, feedbackLabel } from './answer-details.js'
 import { bindEmployeeTools } from './employee-tools.js'
+import { bindModelPicker } from './model-picker.js'
 
 type AnswerPanel = {
   status: HTMLElement
@@ -30,6 +31,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   const send = requiredElement<HTMLButtonElement>(root, '[data-act="send"]')
   const sendError = requiredElement(root, '[data-leader="send-error"]')
   const notice = requiredElement(root, '[data-leader="notice"]')
+  const models = bindModelPicker(root, sessionExpired)
   const details = bindAnswerDetails(root, announce, sessionExpired)
   const tools = bindEmployeeTools(root, sessionExpired, openChat, () => {
     details.closeSource()
@@ -93,6 +95,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     const running = active?.turns.some((turn) => turn.run?.status === 'running')
     send.disabled = !user || busy || loading || Boolean(activeId && !active) || Boolean(running) || !question.value.trim()
     newChat.disabled = topNewChat.disabled = busy
+    models.setBusy(busy)
     sidebar.querySelectorAll('button').forEach((button) => { button.disabled = busy })
   }
 
@@ -349,6 +352,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     if (send.disabled) return
     const version = viewVersion
     const content = question.value.trim()
+    const modelId = models.modelId
     busy = true
     sendError.textContent = ''
     updateControls()
@@ -366,7 +370,9 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       }
       const id = conversation.id
       const pending = pendingRequests.get(id)
-      const request = pending?.content === content ? pending : { requestId: crypto.randomUUID(), content }
+      const request = pending?.content === content
+        ? pending
+        : { requestId: crypto.randomUUID(), content, ...(modelId ? { modelId } : {}) }
       pendingRequests.set(id, request)
       const { turnId, runId } = await workbenchApi.sendMessage(id, request)
       if (version !== viewVersion) return
@@ -382,6 +388,11 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       void refreshHistory()
     } catch (error) {
       if (version === viewVersion) {
+        const pending = activeId ? pendingRequests.get(activeId) : undefined
+        if (activeId && pending?.modelId && error instanceof ApiRequestError && error.status === 400) {
+          pendingRequests.delete(activeId)
+          void models.refresh(true)
+        }
         reportError(error, '问题暂时无法发送，内容已保留，请重试。', sendError)
         if (version === viewVersion && activeId) void refreshHistory()
       }
@@ -467,6 +478,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
 
   async function start(owner: AuthUser): Promise<void> {
     user = owner
+    models.start()
     const version = viewVersion
     historyMessage = '正在加载历史…'
     renderHistory()
@@ -492,6 +504,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     stopWatching = undefined
     details.closeSource()
     details.closeFeedback()
+    models.stop()
     tools.close()
     clearNotice()
     drafts.clear()

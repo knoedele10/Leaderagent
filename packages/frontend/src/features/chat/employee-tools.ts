@@ -131,6 +131,7 @@ export function bindEmployeeTools(
       try {
         const detail = await workbenchApi.previewCitation(item.citationId)
         if (!isCurrent(view) || !row.isConnected) return
+        excerpt.replaceChildren()
         showHighlightedText(excerpt, detail.content, detail.highlights ?? [])
         preview.hidden = true
       } catch (error) {

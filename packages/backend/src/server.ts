@@ -1,25 +1,17 @@
-import { KnowledgeService, openDatabase } from '@leader/knowledge'
-import { startWorkbenchServer, type RunningWorkbenchServer } from './app.js'
-import { loadPilotManifest } from './knowledge-adapter/pilot-readiness.js'
-import { createKnowledgeServicePort } from './knowledge-adapter/service-bridge.js'
+import { startWorkbenchServer } from './app.js'
 
-const serviceMode = process.env.KNOWLEDGE_MODE === 'service'
-const knowledgeDb = serviceMode ? openDatabase() : undefined
-let running: RunningWorkbenchServer
-try {
-  running = await startWorkbenchServer(knowledgeDb ? {
-    knowledge: createKnowledgeServicePort(
-      new KnowledgeService(knowledgeDb),
-      loadPilotManifest(process.env.KNOWLEDGE_PILOT_MANIFEST),
-    ),
-    knowledgeMode: 'service',
-    seedDefaultUsers: false,
-  } : {})
-} catch (error) {
-  knowledgeDb?.close()
-  throw error
-}
-console.log(`@leader/backend listening at ${running.baseUrl} (knowledge: ${serviceMode ? 'service' : 'mock'})`)
+const host = process.env.HOST?.trim() || '127.0.0.1'
+const configuredMode = process.env.KNOWLEDGE_MODE ?? process.env.WORKBENCH_KNOWLEDGE_MODE
+const knowledgeMode = configuredMode === 'service' || configuredMode === 'mock' ? configuredMode : undefined
+const localHost = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+const demoAccounts = process.env.WORKBENCH_SEED_DEFAULT_USERS === 'true'
+  && process.env.NODE_ENV !== 'production' && localHost
+
+// Use app-owned live KnowledgeService so readiness, formal imports and Python synchronization share one adapter.
+const running = await startWorkbenchServer({
+  host, ...(knowledgeMode ? { knowledgeMode } : {}), seedDefaultUsers: demoAccounts,
+})
+console.log(`@leader/backend listening at ${running.baseUrl} (demo accounts: ${demoAccounts ? 'enabled' : 'off'})`)
 
 let closing = false
 const handleSignal = async () => {
@@ -30,8 +22,6 @@ const handleSignal = async () => {
   } catch (error) {
     console.error(error)
     process.exitCode = 1
-  } finally {
-    knowledgeDb?.close()
   }
 }
 

@@ -143,6 +143,13 @@
 
 例如混合查找可以同时返回 `policy: { status: 'no_match' }` 和 `case: { status: 'candidates' }`。这表示可以提供案例参考，办理结论仍缺制度依据。后端接入时保留各类状态。
 
+## 员工工作台工具
+
+- `GET /api/knowledge/search?q=试听` 可传 `campus` 和 `format`（`online` 或 `offline`）。返回 `items`、`missingConditions` 和 `mode`。搜索只显示公开引用，通过 `GET /api/citations/:citationId` 打开原文。
+- `GET /api/memory/items` 列出本人记忆。`POST /api/memory/items` 接受 `requestId`、`content` 和可选的本人 `answerId`。`DELETE /api/memory/items/:id` 删除本人记忆。使用同一请求编号重试时读回原记录。
+- `POST /api/answers/:answerId/experience-candidate` 接受脱敏 `summary`，从本人已完成且有公开引用的答复创建待审核记录。`GET /api/experience-candidates` 列出本人候选。候选提交后在员工侧保留待审核状态。
+- `GET /api/answers/:answerId/action-draft` 从本人保存的答复生成可核对的行动草稿。
+
 ## 九、首版知识库联调
 
 | 方法与路径 | 权限 | 结果 |

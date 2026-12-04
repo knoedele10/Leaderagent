@@ -363,7 +363,7 @@ export function createMockKnowledgePort(): KnowledgePort {
         result.conflictSummary = '历史案例 A（周年庆特批赠 2 课时）与案例 B（常规月度驳回赠课）口径冲突，且缺少当期已审定正式赠课制度。'
       }
 
-      if (viewer.role === 'leader' || viewer.role === 'admin') {
+      if (viewer.role === 'leader') {
         result.leaderTrace = {
           privateItems: matchedPrivate,
           blockedItems: [...blockedItems, ...mockBlockedTrace],
@@ -376,7 +376,7 @@ export function createMockKnowledgePort(): KnowledgePort {
     async preview(viewer: ViewerContext, citationId: string): Promise<KnowledgePreviewResult> {
       const record = mockRecordMap[citationId]
       if (!record) return { status: 'not_found' }
-      if (record.visibility === 'private' && viewer.role !== 'leader' && viewer.role !== 'admin') {
+      if (record.visibility === 'private' && viewer.role !== 'leader') {
         return { status: 'forbidden' }
       }
       return { status: 'ok', detail: record }

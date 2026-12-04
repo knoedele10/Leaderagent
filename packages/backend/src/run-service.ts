@@ -131,7 +131,7 @@ export class RunService {
               }
             : {
                 code: 'INTERNAL_ERROR',
-                message: error instanceof Error && error.message ? error.message : '推理执行异常，请稍后重试。',
+                message: '推理执行异常，请稍后重试。',
               }
 
         try {

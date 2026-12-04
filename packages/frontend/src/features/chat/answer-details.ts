@@ -6,7 +6,7 @@ export function feedbackLabel(run: RunSnapshot): string {
   return run.feedback ? '反馈已提交' : '反馈有误'
 }
 
-export function bindAnswerDetails(root: HTMLElement, announce: (message: string) => void, sessionExpired: () => void) {
+export function bindAnswerDetails(root: HTMLElement, announce: (message: string, tone?: 'success') => void, sessionExpired: () => void) {
   const drawer = requiredElement(root, '[data-leader="drawer"]')
   const source = requiredElement(root, '[data-leader="source"]')
   const closeSourceButton = requiredElement(root, '[data-act="close-source"]')
@@ -40,7 +40,13 @@ export function bindAnswerDetails(root: HTMLElement, announce: (message: string)
       const excerpt = element('p', 'leader-source-excerpt')
       showHighlightedText(excerpt, detail.content, detail.highlights ?? [])
       const date = detail.updatedAt?.slice(0, 10)
-      const metadata = [detail.locator, detail.statusLabel, date].filter(Boolean).join(' · ')
+      const metadata = [
+        detail.source,
+        detail.locator,
+        detail.version ? `版本 ${detail.version}` : undefined,
+        detail.statusLabel,
+        date,
+      ].filter(Boolean).join(' · ')
       source.replaceChildren(
         element('p', 'leader-source-title', detail.title),
         element('p', 'leader-source-version', metadata),
@@ -107,7 +113,7 @@ export function bindAnswerDetails(root: HTMLElement, announce: (message: string)
       target.run.feedback = { feedbackId, reason: value }
       target.trigger.textContent = feedbackLabel(target.run)
       closeFeedback(true)
-      announce('反馈已提交')
+      announce('反馈已提交', 'success')
     } catch (error) {
       if (feedback !== target) return
       if (error instanceof ApiRequestError && error.status === 401) {

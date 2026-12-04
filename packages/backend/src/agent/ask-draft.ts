@@ -177,7 +177,7 @@ export function buildTrialReplyDraft(input: {
   if (kind !== 'answered' || understanding.intent === 'realtime_record' || !wantsTrialReply || pendingLeaderConfirm) {
     return undefined
   }
-  if (!citations.some(item => item.kind === 'policy' && item.title.includes('试听'))) return undefined
+  if (!citations.some(item => item.kind === 'policy' && item.visibility === 'public' && item.title.includes('试听'))) return undefined
   const { campus, format } = understanding.conditions
   const formatLabel = format === 'online' ? '线上' : format === 'offline' ? '线下' : ''
   const details = ['近期可参加的时段']

@@ -200,16 +200,12 @@ export async function executeLegacyAsk(params: {
   const finalRiskFlags = [...riskFlagSet]
   const pendingLeaderConfirm = !verifiedRecord && (finalRiskFlags.length > 0 || kind === 'needs_verification'
     || (kind === 'insufficient' && (clarifyCapped || activeClarifyRounds >= MAX_CLARIFY_ROUNDS)))
-  const replyDraft = buildTrialReplyDraft({
-    understanding, kind, citations: finalCitations, effectiveQuery, pendingLeaderConfirm,
-  })
   const answer: RunAnswer = {
     id: `ans_${randomUUID()}`,
     kind,
     conclusion,
     steps,
     ...(followUp ? { followUp } : {}),
-    ...(replyDraft ? { replyDraft } : {}),
     ...(clarifications.length > 0 ? { clarifications } : {}),
     confidence,
     riskFlags: finalRiskFlags,
@@ -267,5 +263,9 @@ export async function executeLegacyAsk(params: {
     await emitChunkedText(finalText, input.onDelta, input.signal)
   }
 
+  const replyDraft = buildTrialReplyDraft({
+    understanding, kind, citations: answer.citations, effectiveQuery, pendingLeaderConfirm,
+  })
+  if (replyDraft) answer.replyDraft = replyDraft
   return { answer, finalText, nextConditions, nextClarifyRounds }
 }

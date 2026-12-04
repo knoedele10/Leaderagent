@@ -36,9 +36,10 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   let noticeTimer = 0
   let stopWatching: (() => void) | undefined
 
-  function announce(message: string): void {
+  function announce(message: string, tone: 'info' | 'success' = 'info'): void {
     window.clearTimeout(noticeTimer)
     notice.textContent = message
+    notice.dataset.tone = tone
     notice.hidden = false
     noticeTimer = window.setTimeout(() => { notice.hidden = true }, 2800)
   }

@@ -20,7 +20,11 @@ for (const weight of [400, 500, 600, 700]) {
   })
 }
 
-const app = createWorkbenchApp({ seedDefaultUsers: false })
+const configuredMode = process.env.KNOWLEDGE_MODE ?? process.env.WORKBENCH_KNOWLEDGE_MODE
+const app = createWorkbenchApp({
+  seedDefaultUsers: false,
+  knowledgeMode: configuredMode === 'service' ? 'service' : 'mock',
+})
 const pagePaths = new Set(['/', '/login', '/chat'])
 
 async function sendAsset(req, res, path) {

@@ -1,4 +1,5 @@
 import type { ConversationMode, KnowledgeDecisionTrace, RunAnswer, TracePhase, TurnRole } from '@leader/shared'
+import type { BrainBridge } from '../brain-bridge/index.js'
 import type { KnowledgeConditions, KnowledgePort, ViewerContext } from '../knowledge-adapter/port.js'
 import { executeAskPipeline } from './ask-pipeline.js'
 import type { BusinessRecordPort } from './business-records.js'
@@ -18,6 +19,15 @@ export {
   type ModelGatewayConfig,
   type TextStreamParams,
 } from './model-gateway.js'
+export {
+  createModelSettingsStore,
+  MODEL_PROVIDERS,
+  ModelSettingsValidationError,
+  type AdminModelSettingsView,
+  type ModelProviderId,
+  type ModelSettingsInput,
+  type ModelSettingsStore,
+} from './model-settings.js'
 export type { BusinessRecord, BusinessRecordInquiry, BusinessRecordLookupResult, BusinessRecordPort } from './business-records.js'
 export { analyzeTurn, type RealtimeQueryKind, type TurnIntent, type UnderstandResult } from './understand.js'
 
@@ -26,6 +36,7 @@ export interface AgentRuntimeDeps {
   knowledge: KnowledgePort
   businessRecords?: BusinessRecordPort
   gateway?: ModelGateway
+  brain?: BrainBridge
 }
 
 export interface AgentRunRequest {
@@ -77,6 +88,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntime {
         ...(request.answerStyle ? { answerStyle: request.answerStyle } : {}),
         knowledge: deps.knowledge,
         ...(deps.businessRecords ? { businessRecords: deps.businessRecords } : {}),
+        ...(deps.brain ? { brain: deps.brain } : {}),
         gateway,
         ...(request.signal ? { signal: request.signal } : {}),
         onTrace: request.onTrace,

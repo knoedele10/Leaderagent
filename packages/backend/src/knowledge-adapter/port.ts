@@ -17,6 +17,9 @@ export interface KnowledgeConditions {
   format?: 'online' | 'offline'
   refundStage?: 'before_start' | 'after_start'
   pendingQuestion?: string
+  activeQuestion?: string
+  scenario?: string
+  task?: string
   [key: string]: string | undefined
 }
 
@@ -89,6 +92,8 @@ export interface KnowledgeCatalog {
  * 知识库包（@leader/knowledge）内部结构未来如何重构，只需替换或升级此接口的适配器实现，
  * 严禁在 knowledge-adapter 目录外直接耦合知识库底层表结构与实现细节。
  */
+export type CitationUse = 'answer' | 'analogy' | 'support'
+
 export interface KnowledgePort {
   retrieve(input: KnowledgeRetrieveInput): Promise<KnowledgeRetrieveResult>
   preview(viewer: ViewerContext, citationId: string): Promise<KnowledgePreviewResult>
@@ -97,4 +102,7 @@ export interface KnowledgePort {
   saveMemoryDraft?(input: SaveMemoryDraftInput): Promise<{ memoryId: string; revision: number; status: 'draft' }>
   publishMemory?(input: PublishMemoryInput): Promise<{ memoryId: string; revision: number; status: 'published'; citationId: string }>
   withdrawMemory?(input: WithdrawMemoryInput): Promise<{ memoryId: string; revision: number; status: 'withdrawn' }>
+  /** Strict current authority by default; historical case and synthesis support are reference-only. */
+  resolveForAnswer?(viewer: ViewerContext, citationId: string, conditions: KnowledgeConditions,
+    use?: CitationUse): Promise<CitationItem | null>
 }

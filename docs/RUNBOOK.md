@@ -80,20 +80,12 @@ npm run knowledge:search -- "已经开课了" --purpose policy --scenario refund
 
 ## 用正式知识库启动员工网页
 
-如果后端已在本机运行，可以单独启动新版员工网页，沿用该后端的账号、对话和知识库配置。先运行 `npm run build -w @leader/frontend`，再执行：
-
-```powershell
-$env:PORT = '3015'
-$env:WORKBENCH_API_UPSTREAM = 'http://127.0.0.1:3001'
-npm run start -w @leader/frontend
-```
-
-在 `http://localhost:3015/login` 使用原后端的员工账号登录。打开 `/api/health` 与 `/api/ready` 可以核对当前连接的后端和知识库状态。
-
-在仓库根目录构建后，用同一个进程启动网页和 API。将以下路径替换为已发布的知识库快照、对应的引用核对清单和授权员工工作台库。未设置 `KNOWLEDGE_MODE=service` 时，网页仍使用演示资料。
+团队联调时，用同一个进程在 `3001` 提供员工网页、管理工作台和 API。将以下路径替换为已发布的知识库快照、对应的引用核对清单和现有员工工作台库。未设置 `KNOWLEDGE_MODE=service` 时，网页仍使用演示资料。
 
 ```powershell
 npm run build
+$env:PORT = '3001'
+Remove-Item Env:WORKBENCH_API_UPSTREAM -ErrorAction SilentlyContinue
 $env:KNOWLEDGE_MODE = 'service'
 $env:KNOWLEDGE_DB_PATH = '.data/pilot-frozen.sqlite'
 $env:KNOWLEDGE_PILOT_MANIFEST = '.data/pilot-confirmed.json'
@@ -101,4 +93,13 @@ $env:WORKBENCH_DB_PATH = '.data/workbench.sqlite'
 node packages/frontend/serve.mjs
 ```
 
-启动后检查 `/api/ready` 返回 `200` 且 `knowledgeMode` 为 `service`。用授权员工账号登录，按清单提问，从回答打开「查看原文」，核对出处、版本和摘录。
+在 `http://localhost:3001/login` 使用原来的员工账号登录，管理工作台入口是 `/app`。启动后检查 `/api/ready` 返回 `200` 且 `knowledgeMode` 为 `service`。按清单提问，从回答打开「查看原文」，核对出处、版本和摘录。
+
+如果本机已有单独运行的后端，也可以仅启动前端，沿用那个后端的账号、对话和知识库。
+
+```powershell
+npm run build -w @leader/frontend
+$env:PORT = '3015'
+$env:WORKBENCH_API_UPSTREAM = 'http://127.0.0.1:3001'
+npm run start -w @leader/frontend
+```

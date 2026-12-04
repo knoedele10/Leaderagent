@@ -56,7 +56,7 @@ function forwardHeaders(headers) {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !excluded.has(name)))
 }
 
-function forwardApi(req, res) {
+function forwardBackend(req, res) {
   // Keep the browser-facing Host and Origin paired for the backend's origin checks.
   const proxy = request(upstream, { method: req.method, path: req.url, headers: forwardHeaders(req.headers) }, (response) => {
     res.writeHead(response.statusCode, forwardHeaders(response.headers))
@@ -121,8 +121,8 @@ const server = createServer((req, res) => {
     return
   }
   const path = (req.url ?? '/').split('?')[0]
-  if (path === '/api' || path.startsWith('/api/')) {
-    if (upstream) forwardApi(req, res)
+  if (path === '/api' || path.startsWith('/api/') || path === '/app' || path.startsWith('/app/')) {
+    if (upstream) forwardBackend(req, res)
     else app.handler(req, res)
     return
   }

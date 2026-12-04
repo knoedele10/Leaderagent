@@ -13,10 +13,27 @@ export type CitationVisibility = 'public' | 'private'
 
 export type TracePhase = 'understanding' | 'retrieving' | 'gating' | 'composing'
 
+export interface KnowledgeDecisionTrace {
+  mode?: 'mock' | 'service'
+  scenario?: string
+  task?: string
+  purpose?: 'policy' | 'fact' | 'case' | 'mixed'
+  conditionKeys?: string[]
+  candidateCount: number
+  documentCount?: number
+  memoryCount?: number
+  missingConditions?: string[]
+  conflict?: boolean
+  exclusions?: Readonly<Record<string, number>>
+  retrievalMs?: number
+  citations?: Array<{ citationId: string; version?: string }>
+}
+
 export interface RunTraceStep {
   stepIndex: number
   phase: TracePhase
   at: string
+  knowledge?: KnowledgeDecisionTrace
 }
 
 export interface ClarificationOption {
@@ -32,12 +49,18 @@ export interface CitationItem {
   title: string
   snippet?: string
   locator?: string
+  version?: string
+  context?: string
   visibility: CitationVisibility
 }
 
 /** 右栏抽屉打开后的完整依据详情。 */
 export interface CitationDetail extends CitationItem {
   content: string
+  source?: string
+  sourceCitationIds?: string[]
+  applicability?: string
+  exceptions?: string
   highlights?: string[]
   statusLabel?: string
   updatedAt?: string
@@ -58,6 +81,7 @@ export interface LeaderReasoningTrace {
 
 export interface RunAnswer {
   id: string
+  kind?: 'answered' | 'needs_more_info' | 'insufficient' | 'needs_verification' | 'conversation'
   conclusion: string
   steps: string[]
   followUp?: string

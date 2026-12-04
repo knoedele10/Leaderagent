@@ -1,6 +1,7 @@
 import type { CitationDetail, CitationItem, LeaderReasoningTrace } from '@leader/shared'
 import type {
   EvidenceBucketStatus,
+  KnowledgeEvidenceBucket,
   KnowledgePort,
   KnowledgePreviewResult,
   KnowledgeRetrieveInput,
@@ -257,8 +258,9 @@ function isTrialExecutionQuery(query: string): boolean {
 function detectMissingTrialConditions(
   query: string,
   conditions: KnowledgeRetrieveInput['conditions'],
+  directBooking: boolean,
 ): string[] {
-  if (!isTrialExecutionQuery(query)) return []
+  if (!directBooking && !isTrialExecutionQuery(query)) return []
   const missing: string[] = []
   if (!conditions?.format) {
     missing.push('format')
@@ -274,15 +276,16 @@ function detectMissingTrialConditions(
  */
 export function createMockKnowledgePort(): KnowledgePort {
   return {
-    async retrieve({ viewer, query, conditions, purpose }: KnowledgeRetrieveInput): Promise<KnowledgeRetrieveResult> {
+    async retrieve({ viewer, query, conditions, purpose, scenario, task }: KnowledgeRetrieveInput): Promise<KnowledgeRetrieveResult> {
       const normalizedQuery = query.trim()
       const blockedItems: LeaderReasoningTrace['blockedItems'] = []
 
       // 优先保持原资源冲突示例（兼容既有测试与默认兜底）
       const promoConflict = isPromoConflictQuery(normalizedQuery)
-      const missingConditions = promoConflict ? [] : detectMissingTrialConditions(normalizedQuery, conditions)
+      const directBooking = scenario === 'trial' && task === 'booking'
+      const missingConditions = promoConflict ? [] : detectMissingTrialConditions(normalizedQuery, conditions, directBooking)
 
-      const matchedPublic: CitationItem[] = []
+      const matchedPublic: Array<{ item: CitationItem; bookingMatch: boolean; score: number }> = []
       const matchedPrivate: CitationItem[] = []
 
       for (const entry of mockFixtures) {
@@ -305,13 +308,22 @@ export function createMockKnowledgePort(): KnowledgePort {
         if (entry.detail.visibility === 'private') {
           matchedPrivate.push(toSummary(entry.detail))
         } else {
-          matchedPublic.push(toSummary(entry.detail))
+          const scopeSpecificity = Number(Boolean(entry.scope?.format)) + Number(Boolean(entry.scope?.campusTokens?.length))
+          matchedPublic.push({
+            item: toSummary(entry.detail),
+            bookingMatch: directBooking && entry.detail.citationId === 'mock-policy-trial-general',
+            score: keywordScore + 2 * scopeSpecificity,
+          })
         }
       }
 
       // 未命中任何关键字时不强行凑无关制度，交由上层进入低把握度/追问或人工复核环节
-      const documents = matchedPublic.filter((item) => item.kind === 'policy' || item.kind === 'fact')
-      const memories = matchedPublic.filter((item) => item.kind === 'case' || item.kind === 'judgment')
+      const rankedPublic = matchedPublic.sort((a, b) =>
+        Number(b.bookingMatch) - Number(a.bookingMatch) || b.score - a.score,
+      ).map(entry => entry.item)
+      const citations = purpose === 'fact' ? rankedPublic.filter(item => item.kind === 'fact') : rankedPublic
+      const documents = citations.filter((item) => item.kind === 'policy' || item.kind === 'fact')
+      const memories = citations.filter((item) => item.kind === 'case' || item.kind === 'judgment')
 
       const policyBucket: EvidenceBucketStatus =
         promoConflict
@@ -325,18 +337,20 @@ export function createMockKnowledgePort(): KnowledgePort {
       const caseBucket: EvidenceBucketStatus =
         memories.length > 0 ? { status: 'candidates' } : { status: 'no_match' }
 
-      const evidence: Partial<Record<'policy' | 'case', EvidenceBucketStatus>> =
-        purpose === 'case'
+      const evidence: Partial<Record<KnowledgeEvidenceBucket, EvidenceBucketStatus>> =
+        purpose === 'fact'
+          ? { fact: { status: documents.length > 0 ? 'candidates' : 'no_match' } }
+          : purpose === 'case'
           ? { case: caseBucket }
           : purpose === 'policy'
             ? { policy: policyBucket }
             : { policy: policyBucket, case: caseBucket }
 
       const result: KnowledgeRetrieveResult = {
-        citations: matchedPublic,
+        citations,
         documents,
         memories,
-        matchStatus: matchedPublic.length > 0 ? 'candidates' : 'no_match',
+        matchStatus: citations.length > 0 ? 'candidates' : 'no_match',
         evidence,
       }
 

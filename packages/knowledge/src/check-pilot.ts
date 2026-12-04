@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, linkSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import type { SearchConditions } from './contracts.js'
+import type { KnowledgeSearchPurpose, SearchConditions } from './contracts.js'
 import { openDatabase } from './database.js'
 import { KnowledgeService } from './service.js'
 
@@ -11,6 +11,9 @@ type PilotCase = {
   query: string
   mode: 'evidence' | 'manual'
   conditions?: SearchConditions
+  purpose?: KnowledgeSearchPurpose
+  scenario?: string
+  task?: string
   expectedCitationIds?: string[]
 }
 
@@ -30,9 +33,15 @@ function parseCases(raw: string): PilotCase[] {
       || item.expectedCitationIds.some(id => typeof id !== 'string' || !id.trim()))) {
       throw new Error(`验收项 ${item.id} 的引用 ID 格式无效。`)
     }
+    if ((item.purpose !== undefined && !['policy', 'fact', 'case', 'mixed'].includes(item.purpose))
+      || [item.scenario, item.task].some(value => value !== undefined && (typeof value !== 'string' || !value.trim()))) {
+      throw new Error(`验收项 ${item.id} 的用途或场景无效。`)
+    }
     if (item.conditions && (
       (item.conditions.campus !== undefined && typeof item.conditions.campus !== 'string')
       || (item.conditions.format !== undefined && item.conditions.format !== 'online' && item.conditions.format !== 'offline')
+      || (item.conditions.refundStage !== undefined && !['before_start', 'after_start'].includes(item.conditions.refundStage))
+      || [item.conditions.courseType, item.conditions.learnerGroup].some(value => value !== undefined && typeof value !== 'string')
     )) {
       throw new Error(`验收项 ${item.id} 的适用条件无效。`)
     }
@@ -47,8 +56,8 @@ function checkDatabase(cases: PilotCase[], databasePath?: string) {
     const service = new KnowledgeService(db)
     const viewer = { userId: 'pilot-check', role: 'employee' } as const
     db.exec('BEGIN')
-    const checks = cases.map(({ id, query, conditions, expectedCitationIds = [], mode }) => {
-      const result = service.retrieve({ viewer, query, conditions })
+    const checks = cases.map(({ id, query, conditions, purpose, scenario, task, expectedCitationIds = [], mode }) => {
+      const result = service.retrieve({ viewer, query, conditions, purpose, scenario, task })
       const documents = result.documents.slice(0, 3)
       const candidates = documents.map(({ citationId, kind, version, locator }) => ({ citationId, kind, version, locator }))
       const base = { id, candidates, missingConditions: result.missingConditions }

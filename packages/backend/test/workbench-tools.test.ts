@@ -45,6 +45,8 @@ test('Employee tools persist on restart, isolate owners and reuse stored answers
     assert.match(await stream.text(), /event: final/)
     const run = await (await call('/runs/' + runId, 200, employee)).json() as RunSnapshot
     assert.ok(run.answer?.replyDraft?.includes('等教务确认后'))
+    assert.equal(run.answer.kind, 'answered')
+    assert.ok(run.answer.citations.some(item => item.citationId === 'mock-policy-trial-general'))
     assert.match(run.text, /试听形式和校区／线上条件/)
     const { id: answerId } = run.answer
     const source = { answerId, conversationId: 'tools-test' }

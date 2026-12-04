@@ -26,7 +26,8 @@ import {
   hasRole,
 } from './auth/index.js'
 import { createMockKnowledgePort } from './knowledge-adapter/mock.js'
-import type { KnowledgePort } from './knowledge-adapter/port.js'
+import { MemoryReviewError, reviewSharedMemory } from './knowledge-adapter/memory-review.js'
+import type { KnowledgePort, KnowledgeReadiness } from './knowledge-adapter/port.js'
 import { RunService } from './run-service.js'
 import { resolveWorkbenchDbPath, WorkbenchStore } from './store/index.js'
 import { WorkbenchToolsStore } from './store/workbench-tools.js'
@@ -227,8 +228,18 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
   const knowledgeMode = options.knowledgeMode ?? (options.knowledge ? 'service' : 'mock')
   const agent = options.agent ?? createAgentRuntime({ knowledge, ...(options.gateway ? { gateway: options.gateway } : {}) })
   const runService = new RunService(store, agent, {
+    knowledgeMode,
     ...(options.runTimeoutMs !== undefined ? { runTimeoutMs: options.runTimeoutMs } : {}),
   })
+
+  const checkKnowledgeReadiness = async (): Promise<KnowledgeReadiness> => {
+    if (knowledgeMode === 'mock') return { ready: false, reason: 'mock_mode' }
+    try {
+      return await knowledge.readiness?.() ?? { ready: false, reason: 'knowledge_unavailable' }
+    } catch {
+      return { ready: false, reason: 'knowledge_unavailable' }
+    }
+  }
 
   const openSseResponses = new Set<{ close: () => void }>()
 
@@ -260,16 +271,25 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     const parsedUrl = new URL(req.url ?? '/', 'http://localhost')
     const pathname = parsedUrl.pathname
 
-    // 1. Health Check (Public)
+    // Liveness remains available even when the approved knowledge is not ready.
     if (method === 'GET' && pathname === '/api/health') {
+      const knowledgeStatus = await checkKnowledgeReadiness()
       sendJson(res, 200, {
         ok: true,
         service: '@leader/backend',
         knowledgeMode,
         workbenchDb: dbPath,
-        agentReady: true,
+        agentReady: knowledgeMode === 'mock' || knowledgeStatus.ready,
+        knowledgeReady: knowledgeStatus.ready,
+        ...(!knowledgeStatus.ready ? { knowledgeReason: knowledgeStatus.reason } : {}),
         modelMode: agent.gateway.isRemoteConfigured() ? 'remote' : 'local-fallback',
       })
+      return
+    }
+
+    if (method === 'GET' && pathname === '/api/ready') {
+      const status = await checkKnowledgeReadiness()
+      sendJson(res, status.ready ? 200 : 503, { knowledgeMode, ...status })
       return
     }
 
@@ -598,6 +618,53 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
       return
     }
 
+    if (method === 'GET' && pathname === '/api/knowledge/catalog') {
+      const user = requireAuthenticatedUser(req, res)
+      if (!user) return
+      if (!knowledge.catalog) {
+        sendApiError(res, 503, 'INTERNAL_ERROR', '当前运行模式没有可用的正式知识目录。')
+        return
+      }
+      sendJson(res, 200, await knowledge.catalog({ userId: user.id, role: user.role }))
+      return
+    }
+
+    const memoryPath = pathname.match(/^\/api\/knowledge\/shared-memory\/([^/]+)\/(publish|withdraw)$/)
+    const memoryOperation = pathname === '/api/knowledge/shared-memory/drafts' ? 'draft' : memoryPath?.[2]
+    if (method === 'POST' && (memoryOperation === 'draft' || memoryOperation === 'publish' || memoryOperation === 'withdraw')) {
+      const user = requireAuthenticatedUser(req, res)
+      if (!user) return
+      if (user.role !== 'leader') {
+        sendApiError(res, 403, 'FORBIDDEN', '只有领导可以审核共享经验。')
+        return
+      }
+      const body = await readJsonBody<unknown>(req)
+      const result = await reviewSharedMemory(
+        knowledge, { userId: user.id, role: user.role }, memoryOperation, body,
+        memoryPath?.[1] ? decodeSegment(memoryPath[1]) : undefined,
+      )
+      sendJson(res, 200, result)
+      return
+    }
+
+    if ((method === 'GET' || method === 'PUT') && pathname === '/api/me/answer-preference') {
+      const user = requireAuthenticatedUser(req, res)
+      if (!user) return
+      if (method === 'GET') {
+        sendJson(res, 200, { style: store.getAnswerStyle(user.id) })
+        return
+      }
+      const body = await readJsonBody<unknown>(req)
+      const style = body && typeof body === 'object' && 'style' in body ? body.style : undefined
+      if (style !== 'brief' && style !== 'steps') {
+        sendApiError(res, 400, 'INVALID_INPUT', '答复偏好须为 brief 或 steps。')
+        return
+      }
+      store.setAnswerStyle(user.id, style)
+      sendJson(res, 200, { style })
+      return
+    }
+
     // 6. Citation Preview
     const citationMatch = pathname.match(/^\/api\/citations\/([^/]+)$/)
     if (method === 'GET' && citationMatch?.[1]) {
@@ -769,7 +836,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
           if (!res.writableEnded) res.end()
           return
         }
-        if (error instanceof HttpRouteError) {
+        if (error instanceof HttpRouteError || error instanceof MemoryReviewError) {
           sendApiError(res, error.status, error.code, error.message)
           return
         }

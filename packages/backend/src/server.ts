@@ -1,25 +1,18 @@
-import { KnowledgeService, openDatabase } from '@leader/knowledge'
 import { startWorkbenchServer, type RunningWorkbenchServer } from './app.js'
-import { loadPilotManifest } from './knowledge-adapter/pilot-readiness.js'
-import { createKnowledgeServicePort } from './knowledge-adapter/service-bridge.js'
+import { openConfiguredKnowledge } from './knowledge-adapter/configured-knowledge.js'
 
-const serviceMode = process.env.KNOWLEDGE_MODE === 'service'
-const knowledgeDb = serviceMode ? openDatabase() : undefined
+const configuredKnowledge = openConfiguredKnowledge()
 let running: RunningWorkbenchServer
 try {
-  running = await startWorkbenchServer(knowledgeDb ? {
-    knowledge: createKnowledgeServicePort(
-      new KnowledgeService(knowledgeDb),
-      loadPilotManifest(process.env.KNOWLEDGE_PILOT_MANIFEST),
-    ),
-    knowledgeMode: 'service',
+  running = await startWorkbenchServer(configuredKnowledge ? {
+    knowledge: configuredKnowledge.knowledge,
     seedDefaultUsers: false,
   } : {})
 } catch (error) {
-  knowledgeDb?.close()
+  configuredKnowledge?.close()
   throw error
 }
-console.log(`@leader/backend listening at ${running.baseUrl} (knowledge: ${serviceMode ? 'service' : 'mock'})`)
+console.log(`@leader/backend listening at ${running.baseUrl} (knowledge: ${configuredKnowledge ? 'service' : 'mock'})`)
 
 let closing = false
 const handleSignal = async () => {
@@ -31,7 +24,7 @@ const handleSignal = async () => {
     console.error(error)
     process.exitCode = 1
   } finally {
-    knowledgeDb?.close()
+    configuredKnowledge?.close()
   }
 }
 

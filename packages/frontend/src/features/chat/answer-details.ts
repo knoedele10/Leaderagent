@@ -40,7 +40,13 @@ export function bindAnswerDetails(root: HTMLElement, announce: (message: string)
       const excerpt = element('p', 'leader-source-excerpt')
       showHighlightedText(excerpt, detail.content, detail.highlights ?? [])
       const date = detail.updatedAt?.slice(0, 10)
-      const metadata = [detail.locator, detail.statusLabel, date].filter(Boolean).join(' · ')
+      const metadata = [
+        detail.source,
+        detail.locator,
+        detail.version ? `版本 ${detail.version}` : undefined,
+        detail.statusLabel,
+        date,
+      ].filter(Boolean).join(' · ')
       source.replaceChildren(
         element('p', 'leader-source-title', detail.title),
         element('p', 'leader-source-version', metadata),

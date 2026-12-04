@@ -524,9 +524,11 @@ SOFTWARE.
 
 <!-- ============================ 工具条（11 键，不要删） ============================ -->
 <div class="leader-theme-review no-drag" data-leader="theme-review" role="group" aria-label="本次改动">
-  <label class="leader-theme-control">
+  <div class="leader-theme-control">
     <span>本次改动</span>
-    <select class="tb-btn" data-act="preview-changes">
+    <button type="button" class="tb-btn" data-act="preview-reviewed-source">问答引用 · 已审核测试库</button>
+  </div>
+    <select class="tb-btn" data-act="preview-changes" aria-label="页面目录">
       <option value="" disabled selected>查看界面</option>
       <option value="login">登录</option>
       <optgroup label="员工工作台 · 演示账号">
@@ -543,7 +545,6 @@ SOFTWARE.
           <option value="candidate">候选经验</option>
       </optgroup>
     </select>
-  </label>
   <span class="leader-theme-name">02 北欧灰蓝</span>
     <label class="leader-state-control">
       <span class="leader-auth-sr">切换登录页演示状态</span>
@@ -1312,7 +1313,7 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
   };
   const workspace = node('workspace');
   const draftQuestion = '家长想约线上试听，能直接排吗？我怎么回？';
-  const checklistQuestion = '预约试听前要核对什么？';
+  const checklistQuestion = '预约试听前要核对哪些信息？';
   const statusQuestion = '学员已经约上试听了吗？';
   const reviewQuestion = '教务内部审核说明可以看吗？';
   const accountKey = 'leaderagent.nord-preview.account';
@@ -1323,8 +1324,8 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
   const accountSessions = new Map();
   const sources = {
     checklist: {
-      title:'《试听预约前核对清单》', version:'v1 · 合成演示资料', scope:'试听咨询',
-      lead:'受理试听咨询后，先核对', highlight:'学员目标、校区、上课方式和可选时段', tail:'。具体安排以校区实际确认为准。'
+      title:'试听预约核对清单（合成资料）', version:'合成验收资料 · 试听预约前的核对事项 · 版本 1', scope:'试听咨询',
+      lead:'预约试听前应核对', highlight:'试听形式和校区／线上条件', tail:'、学员需求及家长可选时间。线上试听经教务确认后再发参加方式。'
     },
     online: {
       title:'《线上试听预约说明》', version:'v1 · 合成演示资料', scope:'线上试听',
@@ -1344,7 +1345,7 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
   const seededHistory = () => [[1, {
     title:'试听预约前核对', draft:'', turns:[{
       id:1, question:checklistQuestion, status:'done', source:'checklist',
-      text:'先核对学员目标、意向校区、上课方式与可选时段。确认后再回复家长具体安排。'
+      text:checklistAnswer()
     }]
   }]];
   const blankChat = () => ({ title:'', draft:'', turns:[] });
@@ -1602,6 +1603,11 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
     };
   }
 
+  function checklistAnswer() {
+    const { title, lead, highlight, tail } = sources.checklist;
+    return '可核对的制度是「' + title + '」。\n\n1. 原文摘录｜' + lead + highlight + tail;
+  }
+
   function answerTrial(trial) {
     const { campus, format } = trial;
     const source = format === '线上' ? 'online' : format === '线下' ? 'offline' : 'checklist';
@@ -1724,7 +1730,7 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
       }
       child(output,'p','leader-source-title',source.title);
       child(output,'p','leader-source-version',source.version);
-      child(output,'p','leader-source-scope','适用范围 ' + source.scope);
+      if (turn.source !== 'checklist') child(output,'p','leader-source-scope','适用范围 ' + source.scope);
       const excerpt = child(output,'p','leader-source-excerpt',source.lead);
       child(excerpt,'mark','',source.highlight);
       excerpt.append(source.tail);
@@ -2141,9 +2147,7 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
   }
 
   const viewPicker = action('preview-changes');
-  viewPicker.addEventListener('change', () => {
-    const view = viewPicker.value;
-    viewPicker.value = '';
+  function openReview(view) {
     if (isEditing() || toolModal.open || dialog.open) return;
     if (view === 'login') {
       showLoginPreview();
@@ -2187,7 +2191,13 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
         action('candidate-' + turn?.id)?.click();
         break;
     }
+  }
+  viewPicker.addEventListener('change', () => {
+    const view = viewPicker.value;
+    viewPicker.value = '';
+    openReview(view);
   });
+  action('preview-reviewed-source').addEventListener('click', () => openReview('source'));
 
   action('close-tool').addEventListener('click', () => toolModal.close());
   toolModal.addEventListener('close', () => {
@@ -2288,12 +2298,19 @@ body.ue-panel-on #stage, body.ue-clip-on #stage { padding-right:clamp(12px, 2vw,
   resize.observe(canvas);
   zoomTo(1);
   let savedAccount;
+  let showReviewedSource = false;
   try {
     savedAccount = localStorage.getItem(accountKey);
+    const reviewedSourceKey = accountKey + '.reviewed-source-preview';
+    if (!localStorage.getItem(reviewedSourceKey)) {
+      showReviewedSource = true;
+      localStorage.setItem(reviewedSourceKey, '1');
+    }
   } catch {
     // An account can always be chosen for the current visit.
   }
-  setAccount(savedAccount, false);
+  if (showReviewedSource) openReview('source');
+  else setAccount(savedAccount, false);
 })();
 </script>
 <!-- @screens:end -->

@@ -4,7 +4,7 @@ import { actionButton, element, requiredElement } from '../../components/workben
 import { bindAnswerDetails, feedbackLabel } from './answer-details.js'
 import { bindEmployeeTools } from './employee-tools.js'
 
-type AnswerPanel = { status: HTMLElement; text: HTMLElement; actions: HTMLElement }
+type AnswerPanel = { status: HTMLElement; text: HTMLElement; draft: HTMLElement; draftText: HTMLElement; actions: HTMLElement }
 
 export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void) {
   const sidebar = requiredElement(root, '[data-leader="history"]')
@@ -13,6 +13,11 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   const thread = requiredElement(root, '[data-leader="thread"]')
   const exchanges = requiredElement(root, '[data-leader="exchanges"]')
   const newChat = requiredElement<HTMLButtonElement>(root, '[data-act="new-chat"]')
+  const topNewChat = requiredElement<HTMLButtonElement>(root, '[data-act="top-new-chat"]')
+  const sidebarPanel = requiredElement(root, '#leader-sidebar')
+  const sidebarToggle = requiredElement(root, '[data-act="toggle-sidebar"]')
+  const sourceToggle = requiredElement(root, '[data-act="toggle-source"]')
+  const narrowScreen = window.matchMedia('(max-width: 720px)')
   const composer = requiredElement<HTMLFormElement>(root, '[data-leader="composer"]')
   const question = requiredElement<HTMLTextAreaElement>(root, '[data-act="question"]')
   const send = requiredElement<HTMLButtonElement>(root, '[data-act="send"]')
@@ -35,6 +40,12 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   let loading = false
   let noticeTimer = 0
   let stopWatching: (() => void) | undefined
+
+  function setSidebarOpen(open: boolean): void {
+    sidebarPanel.hidden = !open
+    topNewChat.hidden = open
+    sidebarToggle.setAttribute('aria-expanded', String(open))
+  }
 
   function announce(message: string, tone: 'info' | 'success' = 'info'): void {
     window.clearTimeout(noticeTimer)
@@ -71,13 +82,17 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   function updateControls(): void {
     const running = active?.turns.some((turn) => turn.run?.status === 'running')
     send.disabled = !user || busy || loading || Boolean(activeId && !active) || Boolean(running) || !question.value.trim()
-    newChat.disabled = busy
+    newChat.disabled = topNewChat.disabled = busy
     sidebar.querySelectorAll('button').forEach((button) => { button.disabled = busy })
   }
 
   function renderHistory(): void {
     const buttons = conversations.map((conversation) => {
       const button = actionButton(conversation.title, `history-${conversation.id}`, () => {
+        if (narrowScreen.matches) {
+          setSidebarOpen(false)
+          sidebarToggle.focus()
+        }
         void openChat(conversation.id)
       }, 'leader-history-button')
       button.title = conversation.title
@@ -130,8 +145,10 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     if (!panel) return
     const run = turn.run
     const replyDraft = run?.status === 'completed' ? run.answer?.replyDraft : undefined
-    panel.text.textContent = [run?.text ?? turn.content, replyDraft ? '给家长的回复草稿\n' + replyDraft : ''].filter(Boolean).join('\n\n')
+    panel.text.textContent = run?.text ?? turn.content
     panel.text.hidden = !panel.text.textContent
+    panel.draftText.textContent = replyDraft ?? ''
+    panel.draft.hidden = !replyDraft
     panel.status.textContent = run?.status === 'running'
       ? '正在生成…'
       : run?.status === 'failed' ? run.error?.message || '本轮生成失败，请重试。' : ''
@@ -189,11 +206,14 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       const answer = element('div', 'leader-answer')
       const status = element('p', 'leader-run-status')
       const text = element('p', 'leader-answer-text')
+      const draft = element('section', 'leader-reply-draft')
+      const draftText = element('p', 'leader-answer-text')
       const actions = element('div', 'leader-answer-actions')
+      draft.append(element('h3', '', '给家长的回复草稿'), draftText)
       status.setAttribute('role', 'status')
-      answer.append(element('h2', 'leader-reply-label', '分身答复'), status, text, actions)
+      answer.append(element('h2', 'leader-reply-label', '分身答复'), status, text, draft, actions)
       exchange.append(answer)
-      panels.set(turn.id, { status, text, actions })
+      panels.set(turn.id, { status, text, draft, draftText, actions })
       renderAnswer(turn)
       exchange = undefined
     }
@@ -385,7 +405,23 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     }
   }
 
-  newChat.addEventListener('click', () => { void openChat() })
+  setSidebarOpen(!narrowScreen.matches)
+  narrowScreen.addEventListener('change', ({ matches }) => setSidebarOpen(!matches))
+  sidebarToggle.addEventListener('click', () => setSidebarOpen(sidebarPanel.hidden))
+  sourceToggle.addEventListener('click', () => {
+    const latestAnswer = active?.turns.findLast((turn) => turn.run?.status === 'completed')?.run?.answer
+    details.toggleSources(latestAnswer?.citations ?? [])
+  })
+  sidebarPanel.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || (event.target as HTMLElement).closest('details[open]')) return
+    setSidebarOpen(false)
+    sidebarToggle.focus()
+  })
+  newChat.addEventListener('click', () => {
+    if (narrowScreen.matches) setSidebarOpen(false)
+    void openChat()
+  })
+  topNewChat.addEventListener('click', () => { void openChat() })
   question.addEventListener('input', () => {
     sendError.textContent = ''
     setDraft(question.value)
@@ -401,7 +437,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   })
   for (const example of root.querySelectorAll<HTMLButtonElement>('[data-act^="example-"]')) {
     example.addEventListener('click', () => {
-      const text = example.lastChild?.textContent?.trim()
+      const text = example.querySelector('.leader-example-text')?.textContent?.trim()
       if (text) setDraft(text, true)
     })
   }

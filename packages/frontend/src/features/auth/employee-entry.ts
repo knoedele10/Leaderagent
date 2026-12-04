@@ -44,7 +44,7 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
   }
 
   for (const key of ['open-knowledge', 'open-memory']) {
-    requiredElement(root, `[data-act="${key}"]`).addEventListener('click', closeAccountMenu)
+    requiredElement(settingsMenu, `[data-act="${key}"]`).addEventListener('click', closeAccountMenu)
   }
   const chat = mountEmployeeChat(root, () => showLogin('登录已过期，请重新登录。', 'info', true))
 

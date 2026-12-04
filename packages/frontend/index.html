@@ -10,7 +10,17 @@
 <body>
 <section class="desk" data-screen="员工对话工作台" data-group="员工" aria-label="员工对话工作台">
   <header class="leader-top" data-leader="workbench-header" hidden>
-    <div class="leader-name"><span class="leader-logo" aria-hidden="true">L</span><strong>Leaderagent</strong></div>
+    <div class="leader-top-start">
+      <button type="button" class="leader-panel-toggle" data-act="toggle-sidebar" aria-expanded="true" aria-controls="leader-sidebar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>对话栏
+      </button>
+      <button type="button" class="leader-panel-toggle" data-act="top-new-chat" aria-label="新建对话" title="新建对话">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+    <button type="button" class="leader-panel-toggle" data-act="toggle-source" aria-expanded="false" aria-controls="leader-drawer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>资料栏
+    </button>
   </header>
   <div class="leader-entry" data-leader="entry" data-theme="nord">
     <main class="leader-auth-stack" aria-labelledby="leader-login-title">
@@ -55,13 +65,29 @@
     </main>
   </div>
   <div class="leader-grid" data-leader="workspace" hidden>
-    <aside class="leader-sidebar" aria-label="对话导航">
+    <aside class="leader-sidebar" id="leader-sidebar" aria-label="对话导航">
+      <div class="leader-workbench-brand">
+        <svg viewBox="0 0 42 42" aria-hidden="true">
+          <path fill="var(--accent)" d="m5.2 23.2 3.9-2.6 11.2 7a1.3 1.3 0 0 0 1.4 0l11.2-7 3.9 2.6c2.3 1.5 2.3 3.7 0 5.2L23 37a3.8 3.8 0 0 1-4 0L5.2 28.4c-2.3-1.5-2.3-3.7 0-5.2Z"/>
+          <path fill="var(--color-primary)" d="M18.8 3.1a4.1 4.1 0 0 1 4.4 0l13.6 8.7c2.4 1.5 2.4 4 0 5.5L23.2 26a4.1 4.1 0 0 1-4.4 0L5.2 17.3c-2.4-1.5-2.4-4 0-5.5Z"/>
+          <path fill="#818cf8" d="M18.8 3.1a4.1 4.1 0 0 1 4.4 0l13.6 8.7c1.1.7 1.7 1.6 1.8 2.4H3.4c.1-.8.7-1.7 1.8-2.4Z"/>
+        </svg>
+        <span>Leader 智能体</span>
+      </div>
       <button type="button" class="leader-new" data-act="new-chat">＋ 新建对话</button>
+      <nav class="leader-sidebar-tools" aria-label="个人工作台">
+        <button type="button" data-act="open-knowledge">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1 0-4h13M8 7h7M8 11h4"/></svg>知识库
+        </button>
+        <button type="button" data-act="open-memory">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z"/></svg>我的记忆
+        </button>
+      </nav>
       <h2>历史会话</h2>
       <div class="leader-history" data-leader="history"></div>
       <details class="leader-account" data-leader="account-settings">
         <summary data-act="account-settings">
-          <span class="leader-account-icon" aria-hidden="true">⚙</span>
+          <span class="leader-personal-avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/></svg></span>
           <span class="leader-account-name" data-leader="identity">员工工作台</span>
           <span class="leader-account-arrow" aria-hidden="true">⌃</span>
         </summary>
@@ -84,13 +110,16 @@
     <main class="leader-chat" aria-label="当前对话">
       <div class="leader-thread" data-leader="thread">
         <div class="leader-welcome" data-leader="welcome">
-          <h1>向分身提问</h1>
-          <p>从一个教务问题开始，回答附可查看的依据。</p>
+          <div class="leader-welcome-panel">
+            <span class="leader-welcome-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3M10 3h4M1 13h3m16 0h3M9 13h.01M15 13h.01M9 17h6"/></svg></span>
+            <h1>开始新的对话</h1>
+            <p>可以问教务流程、试听核对和新人练习。</p>
+          </div>
           <div class="leader-example-grid">
-            <button class="leader-example" type="button" data-act="example-draft"><span aria-hidden="true">↗</span>家长想约线上试听，能直接排吗？我怎么回？</button>
-            <button class="leader-example" type="button" data-act="example-checklist"><span aria-hidden="true">↗</span>预约试听前要核对什么？</button>
-            <button class="leader-example" type="button" data-act="example-status"><span aria-hidden="true">↗</span>学员已经约上试听了吗？</button>
-            <button class="leader-example" type="button" data-act="example-review"><span aria-hidden="true">↗</span>教务内部审核说明可以看吗？</button>
+            <button class="leader-example" type="button" data-act="example-draft"><span class="leader-example-text">家长想约线上试听，能直接排吗？我怎么回？</span><span aria-hidden="true">↗</span></button>
+            <button class="leader-example" type="button" data-act="example-checklist"><span class="leader-example-text">预约试听前要核对什么？</span><span aria-hidden="true">↗</span></button>
+            <button class="leader-example" type="button" data-act="example-status"><span class="leader-example-text">学员已经约上试听了吗？</span><span aria-hidden="true">↗</span></button>
+            <button class="leader-example" type="button" data-act="example-review"><span class="leader-example-text">教务内部审核说明可以看吗？</span><span aria-hidden="true">↗</span></button>
           </div>
         </div>
         <p class="leader-run-status" data-leader="chat-status" role="status" hidden></p>
@@ -98,15 +127,19 @@
       </div>
       <form class="leader-composer" data-leader="composer">
         <div class="leader-input-row">
-          <textarea data-act="question" aria-label="输入问题" placeholder="输入你的问题…" rows="1" maxlength="4000"></textarea>
-          <button type="submit" class="leader-primary" data-act="send" disabled>发送</button>
+          <textarea data-act="question" aria-label="输入问题" placeholder="输入你的问题…" rows="2" maxlength="4000"></textarea>
+          <div class="leader-composer-actions">
+            <p class="leader-help">Enter 发送 · Shift+Enter 换行</p>
+            <button type="submit" class="leader-primary leader-send" data-act="send" aria-label="发送" title="发送" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+            </button>
+          </div>
         </div>
         <p class="leader-help" data-leader="send-error" role="status"></p>
-        <p class="leader-help">Enter 发送 · Shift+Enter 换行</p>
       </form>
     </main>
-    <aside class="leader-drawer" data-leader="drawer" aria-label="依据与原文" hidden>
-      <div class="leader-drawer-head"><h2>依据与原文</h2><button type="button" class="leader-action" data-act="close-source">关闭</button></div>
+    <aside class="leader-drawer" id="leader-drawer" data-leader="drawer" aria-label="依据与原文" hidden>
+      <div class="leader-drawer-head"><h2>依据与原文</h2><button type="button" class="leader-action" data-act="close-source" aria-label="关闭资料栏" title="关闭资料栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       <div class="leader-source" data-leader="source" role="status"></div>
     </aside>
     <p class="leader-notice no-drag" data-leader="notice" role="status" hidden></p>

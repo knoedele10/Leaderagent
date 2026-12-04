@@ -1,6 +1,6 @@
 import type { CitationItem, RunSnapshot } from '@leader/shared'
 import { ApiRequestError, workbenchApi } from '../../api/client.js'
-import { element, requiredElement, showHighlightedText } from '../../components/workbench-dom.js'
+import { actionButton, element, requiredElement, showHighlightedText } from '../../components/workbench-dom.js'
 
 export function feedbackLabel(run: RunSnapshot): string {
   return run.feedback ? '反馈已提交' : '反馈有误'
@@ -9,6 +9,7 @@ export function feedbackLabel(run: RunSnapshot): string {
 export function bindAnswerDetails(root: HTMLElement, announce: (message: string, tone?: 'success') => void, sessionExpired: () => void) {
   const drawer = requiredElement(root, '[data-leader="drawer"]')
   const source = requiredElement(root, '[data-leader="source"]')
+  const toggle = requiredElement(root, '[data-act="toggle-source"]')
   const closeSourceButton = requiredElement(root, '[data-act="close-source"]')
   const dialog = requiredElement<HTMLDialogElement>(root, '[data-leader="feedback"]')
   const reason = requiredElement<HTMLTextAreaElement>(root, '[data-act="feedback-reason"]')
@@ -23,17 +24,47 @@ export function bindAnswerDetails(root: HTMLElement, announce: (message: string,
   function closeSource(restoreFocus = false): void {
     sourceVersion += 1
     drawer.hidden = true
+    toggle.setAttribute('aria-expanded', 'false')
     source.replaceChildren()
-    if (restoreFocus && sourceTrigger?.isConnected) sourceTrigger.focus()
+    if (restoreFocus) (sourceTrigger?.isConnected ? sourceTrigger : toggle).focus()
     sourceTrigger = undefined
   }
 
-  async function openSource(citation: CitationItem, trigger: HTMLElement): Promise<void> {
+  function revealSource(): void {
+    drawer.hidden = false
+    toggle.setAttribute('aria-expanded', 'true')
+    closeSourceButton.focus()
+  }
+
+  function toggleSources(citations: readonly CitationItem[]): void {
+    if (!drawer.hidden) {
+      closeSource(true)
+      return
+    }
+    showSources(citations)
+  }
+
+  function showSources(citations: readonly CitationItem[]): void {
+    sourceVersion += 1
+    sourceTrigger = toggle
+    source.replaceChildren()
+    if (citations.length === 0) {
+      source.textContent = '有引用的回答会在这里显示依据。'
+    } else {
+      for (const citation of citations) {
+        source.append(actionButton(citation.title, `pick-source-${citation.citationId}`, () => {
+          void openSource(citation, toggle, citations)
+        }, 'leader-source-choice'))
+      }
+    }
+    revealSource()
+  }
+
+  async function openSource(citation: CitationItem, trigger: HTMLElement, list?: readonly CitationItem[]): Promise<void> {
     const version = ++sourceVersion
     sourceTrigger = trigger
     source.textContent = '正在加载原文…'
-    drawer.hidden = false
-    closeSourceButton.focus()
+    revealSource()
     try {
       const detail = await workbenchApi.previewCitation(citation.citationId)
       if (version !== sourceVersion) return
@@ -61,6 +92,9 @@ export function bindAnswerDetails(root: HTMLElement, announce: (message: string,
       if (error instanceof ApiRequestError && error.status === 403) source.textContent = '当前账号无权查看这份依据。'
       else if (error instanceof ApiRequestError && error.status === 404) source.textContent = '这份资料已撤回或失效。'
       else source.textContent = '原文暂时无法加载，请重新打开。'
+    }
+    if (list && version === sourceVersion) {
+      source.prepend(actionButton('返回资料列表', 'back-to-sources', () => showSources(list), 'leader-source-choice'))
     }
   }
 
@@ -131,5 +165,5 @@ export function bindAnswerDetails(root: HTMLElement, announce: (message: string,
     }
   })
 
-  return { openSource, openFeedback, closeSource, closeFeedback }
+  return { toggleSources, openSource, openFeedback, closeSource, closeFeedback }
 }

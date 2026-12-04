@@ -263,11 +263,12 @@ export function bindEmployeeTools(
     })
   }
 
-  const knowledge = requiredElement<HTMLButtonElement>(root, '[data-act="open-knowledge"]')
-  const memories = requiredElement<HTMLButtonElement>(root, '[data-act="open-memory"]')
   const accountTrigger = requiredElement(root, '[data-act="account-settings"]')
-  knowledge.addEventListener('click', () => openKnowledge(accountTrigger))
-  memories.addEventListener('click', () => { void openMemories(accountTrigger) })
+  for (const button of root.querySelectorAll<HTMLButtonElement>('.leader-sidebar-tools button, .leader-account-link[data-act^="open-"]')) {
+    const trigger = button.closest('.leader-account') ? accountTrigger : button
+    if (button.dataset.act === 'open-knowledge') button.addEventListener('click', () => openKnowledge(trigger))
+    if (button.dataset.act === 'open-memory') button.addEventListener('click', () => { void openMemories(trigger) })
+  }
   closeButton.addEventListener('click', close)
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault()

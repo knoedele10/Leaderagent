@@ -127,7 +127,7 @@ test("sample and historical terms never change formal BM25 ordering", () => {
   }
 });
 
-test("parents supply applicable context without changing the exact citation text or indexing divider-only passages", () => {
+test("parents supply applicable context without indexing scope labels or divider-only passages", () => {
   const db = new DatabaseSync(":memory:");
   try {
     const store = new KnowledgeStore(db);
@@ -142,15 +142,60 @@ test("parents supply applicable context without changing the exact citation text
       "---",
     ].join("\n")));
 
-    const leaf = store.preview(documentId, currentVersion.version, "p3");
+    assert.equal(store.preview(documentId, currentVersion.version, "p1")?.text, "只能核对本次订单。");
+    const leaf = store.preview(documentId, currentVersion.version, "p2");
     assert.ok(leaf);
     assert.deepEqual(leaf.sectionPath, ["收款与开票办理", "发票与收据办理", "开票材料"]);
     assert.equal(leaf.context, "【适用范围：公司发票】");
     assert.equal(leaf.text, "开票申请表和付款凭证。");
-    assert.equal(store.preview(documentId, currentVersion.version, "p4")?.text, "---");
-    assert.equal(store.readiness().activeReviewedPassages, 3);
+    assert.equal(store.preview(documentId, currentVersion.version, "p3")?.text, "---");
+    assert.equal(store.readiness().activeReviewedPassages, 2);
     assert.ok([...store.reviewedCandidates("开票材料", {}, "policy")]
-      .some(hit => hit.passageId === "p3" && hit.context === leaf.context));
+      .some(hit => hit.passageId === "p2" && hit.context === leaf.context));
+    assert.equal(
+      [...store.reviewedCandidates("适用范围", {}, "policy")]
+        .some(hit => hit.text.trim() === "【适用范围：公司发票】"),
+      false,
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test("consult opening scripts stay citable while scope labels do not become evidence", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const store = new KnowledgeStore(db);
+    store.importMarkdown(`---
+id: edu-v1-consult-opening
+version: v1.0-desensitized
+title: 咨询开场、摸底问题与话术
+source: 单元测试夹具
+status: reviewed
+kind: case
+---
+
+## 一、通用标准开场与摸底三问
+
+【适用范围：线上课 / 线下课通用 | 阶段：刚通过学员微信】
+
+### 1. 破冰自我介绍话术
+> 同学你好呀，我是教务老师 XX 老师。
+
+### 2. 精准摸底三连问
+> 先了解英文基础、提升动机和目标程度。
+`);
+    const first = store.preview("edu-v1-consult-opening", "v1.0-desensitized", "p1");
+    assert.ok(first);
+    assert.match(first.text, /同学你好呀/);
+    assert.equal(first.context, "【适用范围：线上课 / 线下课通用 | 阶段：刚通过学员微信】");
+    assert.equal(
+      [...store.reviewedCandidates("适用范围 线上课", {}, "case")]
+        .some(hit => hit.text.includes("适用范围")),
+      false,
+    );
+    assert.ok([...store.reviewedCandidates("破冰 自我介绍", {}, "case")]
+      .some(hit => hit.passageId === "p1" && hit.text.includes("同学你好呀")));
   } finally {
     db.close();
   }
@@ -217,9 +262,12 @@ test("a private rule prevents inherited context from entering the index for its 
     `);
     store.publishDocuments([currentVersion]);
 
-    assert.deepEqual([...store.reviewedCandidates("临时授权", {}, "policy")].map(hit => hit.passageId), ["p1"]);
-    assert.deepEqual([...store.reviewedCandidates("专门群组", {}, "policy")].map(hit => hit.passageId), ["p1"]);
-    assert.equal(store.preview(documentId, currentVersion.version, "p2")?.text, "填写表单乙。");
+    assert.equal(store.preview(documentId, currentVersion.version, "p1")?.text, "填写表单乙。");
+    assert.equal(store.preview(documentId, currentVersion.version, "p1")?.context, "【适用范围：临时授权】");
+    // Private passages force restricted indexing: inherited scope text must not enter FTS.
+    assert.deepEqual([...store.reviewedCandidates("临时授权", {}, "policy")].map(hit => hit.passageId), []);
+    assert.deepEqual([...store.reviewedCandidates("专门群组", {}, "policy")].map(hit => hit.passageId), []);
+    assert.deepEqual([...store.reviewedCandidates("填写表单乙", {}, "policy")].map(hit => hit.passageId), ["p1"]);
     assert.equal(Object.hasOwn(store.listPublishedDocuments()[0]!, "source"), false);
   } finally {
     db.close();

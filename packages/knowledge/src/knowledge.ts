@@ -93,11 +93,16 @@ const indexes = { reviewed: "knowledge_search", sample: "knowledge_sample_search
 const metadataKeys = new Set(["id", "version", "title", "source", "status", "kind", "scope", "category"]);
 const safeIdentifier = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
 const applicabilityPattern = /^(?:[-*]\s+)?(?:\*\*)?[【[]?\s*(?:适用范围|适用对象|适用人群|适用场景|适用条件)[:：]/u;
-export function isSearchablePassage(text: string) {
-  return Boolean(text.trim()) && !structuralOnly.test(text);
-}
-
 const structuralOnly = /^(?:[ \t]*[-*_][ \t]*){3,}$/;
+
+export function isSearchablePassage(text: string) {
+  const trimmed = text.trim();
+  if (!trimmed || structuralOnly.test(trimmed)) return false;
+  const lines = trimmed.split(/\n/).map(line => line.trim()).filter(Boolean);
+  // Scope labels belong in passage context, not as standalone evidence.
+  if (lines.length > 0 && lines.every(line => applicabilityPattern.test(line))) return false;
+  return true;
+}
 
 function checkedCategory(category: string | undefined) {
   if (category === undefined) return undefined;
@@ -154,17 +159,20 @@ function splitPassages(body: string[], title: string): Passage[] {
   function appendPassage() {
     const text = lines.join("\n").trim();
     const current = headings[headings.length - 1]!;
-    if (text) {
-      const scope = headings.slice(0, -1).flatMap(heading => heading.scope);
-      passages.push({
-        passageId: `p${passages.length + 1}`,
-        section: current.title,
-        sectionPath: headings.map(heading => heading.title),
-        text,
-        ...(scope.length ? { context: [...new Set(scope)].join("\n").slice(0, 400) } : {}),
-      });
-    }
     lines = [];
+    if (!text) return;
+    // Scope labels are heading context only. Dividers may still be stored, but are not searchable.
+    const onlyScope = text.split(/\n/).map(line => line.trim()).filter(Boolean)
+      .every(line => applicabilityPattern.test(line));
+    if (onlyScope) return;
+    const scope = headings.slice(0, -1).flatMap(heading => heading.scope);
+    passages.push({
+      passageId: `p${passages.length + 1}`,
+      section: current.title,
+      sectionPath: headings.map(heading => heading.title),
+      text,
+      ...(scope.length ? { context: [...new Set(scope)].join("\n").slice(0, 400) } : {}),
+    });
   }
 
   for (const line of body) {
@@ -190,9 +198,15 @@ function splitPassages(body: string[], title: string): Passage[] {
       } else if (marker[0] === fence[0] && marker.length >= fence.length && !fenceMarker?.[2]?.trim()) {
         fence = undefined;
       }
-    } else if (!fence && applicabilityPattern.test(line.trim())) {
+      lines.push(line);
+      continue;
+    }
+
+    if (!fence && applicabilityPattern.test(line.trim())) {
       const scope = headings[headings.length - 1]!.scope;
       if (scope.length < 3) scope.push(line.trim().slice(0, 180));
+      // Keep scope as heading context only; never create a citation from the label alone.
+      continue;
     }
     lines.push(line);
   }

@@ -104,14 +104,9 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
   const requireAuthenticatedUser = (req: IncomingMessage, res: ServerResponse) => {
     const user = auth.authenticateCookie(req.headers.cookie)
     if (!user) {
-      const hasCookie = Boolean(req.headers.cookie?.includes('leader_session='))
-      sendApiError(
-        res,
-        401,
-        'UNAUTHORIZED',
-        '请先登录后再访问该资源。',
-        hasCookie ? { 'Set-Cookie': buildClearSessionCookie() } : undefined,
-      )
+      // Do not clear the session cookie here. A late 401 from an earlier /api/auth/me
+      // (stale or missing cookie) can race a successful login and wipe the fresh cookie.
+      sendApiError(res, 401, 'UNAUTHORIZED', '请先登录后再访问该资源。')
       return null
     }
     return user

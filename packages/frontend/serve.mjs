@@ -2,8 +2,16 @@ import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createWorkbenchApp } from '../backend/dist/index.js'
 
-const html = await readFile(new URL('./index.html', import.meta.url))
+const htmlTemplate = await readFile(new URL('./index.html', import.meta.url), 'utf8')
 await readFile(new URL('./dist/main.js', import.meta.url))
+const assetVersion = String(Date.now())
+const html = Buffer.from(
+  htmlTemplate
+    .replaceAll('href="/workbench.css"', `href="/workbench.css?v=${assetVersion}"`)
+    .replaceAll('href="/login.css"', `href="/login.css?v=${assetVersion}"`)
+    .replaceAll('src="/dist/main.js"', `src="/dist/main.js?v=${assetVersion}"`),
+  'utf8',
+)
 
 const staticAssets = new Map()
 for (const path of ['/workbench.css', '/login.css']) {

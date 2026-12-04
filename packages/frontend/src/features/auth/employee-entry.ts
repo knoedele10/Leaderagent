@@ -29,6 +29,9 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
   const signOut = requiredElement<HTMLButtonElement>(root, '[data-act="sign-out"]')
   let displayName = ''
   let usesSampleKnowledge = false
+  // Ignore stale /api/auth/me results after the user already signed in (or out).
+  // A late 401 can otherwise clear the fresh session cookie and bounce back to login.
+  let authEpoch = 0
 
   function showSettings(show: boolean): void {
     accountMenu.hidden = show
@@ -86,6 +89,7 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
   }
 
   function showLogin(message = '', tone: 'error' | 'info' = 'error', focus = false): void {
+    authEpoch += 1
     chat.stop()
     closeAccountMenu()
     header.hidden = workspace.hidden = status.hidden = true
@@ -104,6 +108,7 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
   }
 
   function enter(user: AuthUser): void {
+    authEpoch += 1
     password.value = ''
     showPassword(false)
     entry.hidden = true
@@ -138,17 +143,20 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
 
     showPassword(false)
     setSubmitting(true)
+    const epoch = authEpoch
     try {
       const session = await authApi.login({ username: accountName, password: submittedPassword })
+      if (epoch !== authEpoch) return
       enter(session.user)
     } catch (error) {
+      if (epoch !== authEpoch) return
       showLoginNotice(error instanceof ApiRequestError ? error.message : '无法连接工作台，请重试。')
       if (error instanceof ApiRequestError && error.status === 401) {
         password.value = ''
         password.focus()
       }
     } finally {
-      setSubmitting(false)
+      if (epoch === authEpoch) setSubmitting(false)
     }
   })
 
@@ -187,7 +195,12 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
     }
   })
 
-  void authApi.me().then(({ user }) => enter(user)).catch((error: unknown) => {
+  const bootEpoch = authEpoch
+  void authApi.me().then(({ user }) => {
+    if (bootEpoch !== authEpoch) return
+    enter(user)
+  }).catch((error: unknown) => {
+    if (bootEpoch !== authEpoch) return
     showLogin(error instanceof ApiRequestError && error.status === 401 ? '' : '无法检查登录状态，请重试登录。')
   })
   void workbenchApi.health().then(({ knowledgeMode }) => {

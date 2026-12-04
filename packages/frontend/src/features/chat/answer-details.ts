@@ -123,6 +123,9 @@ export function bindAnswerDetails(root: HTMLElement, announce: (message: string,
   }
 
   closeSourceButton.addEventListener('click', () => closeSource(true))
+  drawer.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeSource(true)
+  })
   cancel.addEventListener('click', () => closeFeedback(true))
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault()

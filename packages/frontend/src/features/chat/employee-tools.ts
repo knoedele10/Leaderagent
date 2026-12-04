@@ -6,8 +6,15 @@ export function bindEmployeeTools(
   root: HTMLElement,
   sessionExpired: () => void,
   openChat: (id: string) => Promise<void>,
+  onOpenWorkspace: () => void,
 ) {
+  const chat = requiredElement(root, '.leader-chat')
+  const workspace = requiredElement(root, '[data-leader="personal-page"]')
+  const workspaceContent = requiredElement(root, '[data-leader="personal-content"]')
+  const back = requiredElement<HTMLButtonElement>(root, '[data-act="back-to-chat"]')
+  const sidebarTools = root.querySelectorAll<HTMLButtonElement>('.leader-sidebar-tools button')
   const dialog = requiredElement<HTMLDialogElement>(root, '[data-leader="tool-modal"]')
+  const content = requiredElement(root, '[data-leader="tool-content"]')
   const heading = requiredElement(root, '[data-leader="tool-title"]')
   const help = requiredElement(root, '[data-leader="tool-help"]')
   const form = requiredElement<HTMLFormElement>(root, '[data-leader="tool-form"]')
@@ -24,29 +31,38 @@ export function bindEmployeeTools(
   }
 
   function isCurrent(view: number): boolean {
-    return dialog.open && version === view
+    return version === view && (dialog.open || !workspace.hidden)
   }
 
-  function close(): void {
+  function close(restoreFocus = false): void {
     version += 1
     const trigger = returnFocus
     returnFocus = undefined
-    if (dialog.open) {
-      dialog.close()
-      if (trigger?.isConnected) trigger.focus()
+    if (dialog.open) dialog.close()
+    if (!workspace.hidden) {
+      workspace.hidden = true
+      chat.hidden = false
+      dialog.prepend(content)
+      sidebarTools.forEach((button) => button.removeAttribute('aria-current'))
     }
     form.onsubmit = null
     form.replaceChildren()
     results.replaceChildren()
     setStatus()
+    if (restoreFocus) {
+      const target = trigger?.getClientRects().length ? trigger : requiredElement(chat, '[data-act="question"]')
+      target.focus()
+    }
   }
 
-  function showDialog(title: string, note: string, trigger: HTMLElement): number {
+  function showTool(
+    title: string,
+    note: string,
+    trigger: HTMLElement,
+    surface: 'dialog' | 'open-knowledge' | 'open-memory' = 'dialog',
+  ): number {
     version += 1
-    if (!dialog.open) {
-      returnFocus = trigger
-      dialog.showModal()
-    }
+    returnFocus = trigger
     heading.textContent = title
     help.textContent = note
     form.hidden = true
@@ -54,7 +70,21 @@ export function bindEmployeeTools(
     form.replaceChildren()
     results.replaceChildren()
     setStatus()
-    closeButton.focus()
+    if (surface !== 'dialog') {
+      onOpenWorkspace()
+      if (dialog.open) dialog.close()
+      sidebarTools.forEach((button) => {
+        if (button.dataset.act === surface) button.setAttribute('aria-current', 'page')
+        else button.removeAttribute('aria-current')
+      })
+      workspaceContent.append(content)
+      chat.hidden = true
+      workspace.hidden = false
+      back.focus()
+    } else {
+      if (!dialog.open) dialog.showModal()
+      closeButton.focus()
+    }
     return version
   }
 
@@ -147,7 +177,7 @@ export function bindEmployeeTools(
   }
 
   function openKnowledge(trigger: HTMLElement): void {
-    const view = showDialog('知识库', '搜索制度或案例，可打开原文。', trigger)
+    const view = showTool('知识库', '搜索制度或案例，可打开原文。', trigger, 'open-knowledge')
     const field = document.createElement('input')
     field.dataset.act = 'knowledge-query'
     field.maxLength = 200
@@ -167,7 +197,7 @@ export function bindEmployeeTools(
   }
 
   async function openMemories(trigger: HTMLElement, saved = false): Promise<void> {
-    const view = showDialog('我的记忆', '只展示当前账号保存的记忆。', trigger)
+    const view = showTool('我的记忆', '只展示当前账号保存的记忆。', trigger, 'open-memory')
     setStatus(saved ? '记忆已保存，正在加载列表…' : '正在加载记忆…')
     try {
       const { items } = await workbenchToolsApi.listMemories()
@@ -191,7 +221,7 @@ export function bindEmployeeTools(
   }
 
   function remember(answerId: string, trigger: HTMLButtonElement): void {
-    const view = showDialog('记住这点', '保存到我的记忆。', trigger)
+    const view = showTool('记住这点', '保存到我的记忆。', trigger)
     let request: { requestId: string; content: string; answerId: string } | undefined
     bindForm(noteField('memory-content'), '填写想记住的内容', '保存记忆', 1, view, async (content) => {
       if (request?.content !== content) request = { requestId: crypto.randomUUID(), content, answerId }
@@ -206,7 +236,7 @@ export function bindEmployeeTools(
   }
 
   async function openActionDraft(answerId: string, trigger: HTMLButtonElement): Promise<void> {
-    const view = showDialog('行动草稿', '核对内容后可复制，跟进人和完成时间由你填写。', trigger)
+    const view = showTool('行动草稿', '核对内容后可复制，跟进人和完成时间由你填写。', trigger)
     setStatus('正在生成行动草稿…')
     try {
       const { draft } = await workbenchToolsApi.getActionDraft(answerId)
@@ -226,12 +256,12 @@ export function bindEmployeeTools(
   }
 
   async function openCandidate(answer: RunAnswer, trigger: HTMLButtonElement): Promise<void> {
-    const view = showDialog('沉淀为候选经验', '提交前请去掉姓名、电话等个人信息。', trigger)
+    const view = showTool('沉淀为候选经验', '提交前请去掉姓名、电话等个人信息。', trigger)
     const citations = answer.citations.filter((item) => item.visibility === 'public')
     setStatus('正在查找已有候选经验…')
 
     function showSaved(item: ExperienceCandidate): void {
-      showDialog('候选经验', '已保存 · 待审核', trigger)
+      showTool('候选经验', '已保存 · 待审核', trigger)
       const titles = citations.filter((citation) => item.citationIds.includes(citation.citationId)).map((citation) => citation.title)
       results.append(element('p', '', item.summary))
       if (titles.length) results.append(element('p', 'leader-source-version', '依据：' + titles.join('、')))
@@ -269,10 +299,15 @@ export function bindEmployeeTools(
     if (button.dataset.act === 'open-knowledge') button.addEventListener('click', () => openKnowledge(trigger))
     if (button.dataset.act === 'open-memory') button.addEventListener('click', () => { void openMemories(trigger) })
   }
-  closeButton.addEventListener('click', close)
+  back.addEventListener('click', () => close(true))
+  closeButton.addEventListener('click', () => close(true))
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault()
-    close()
+    close(true)
   })
-  return { close, remember, openActionDraft, openCandidate }
+  function closeWorkspace(): void {
+    if (!workspace.hidden) close()
+  }
+
+  return { close, closeWorkspace, remember, openActionDraft, openCandidate }
 }

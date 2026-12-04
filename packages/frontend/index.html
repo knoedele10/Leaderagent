@@ -138,6 +138,12 @@
         <p class="leader-help" data-leader="send-error" role="status"></p>
       </form>
     </main>
+    <main class="leader-personal-page" data-leader="personal-page" aria-labelledby="leader-tool-title" hidden>
+      <div class="leader-personal-content">
+        <button type="button" class="leader-action" data-act="back-to-chat">← 返回对话</button>
+        <div data-leader="personal-content"></div>
+      </div>
+    </main>
     <aside class="leader-drawer" id="leader-drawer" data-leader="drawer" aria-label="依据与原文" hidden>
       <div class="leader-drawer-head"><h2>依据与原文</h2><button type="button" class="leader-action" data-act="close-source" aria-label="关闭资料栏" title="关闭资料栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       <div class="leader-source" data-leader="source" role="status"></div>
@@ -157,11 +163,13 @@
     </form>
   </dialog>
   <dialog class="leader-tool-modal" data-leader="tool-modal" aria-labelledby="leader-tool-title">
-    <h2 id="leader-tool-title" data-leader="tool-title"></h2>
-    <p class="leader-run-status" data-leader="tool-help"></p>
-    <form class="leader-tool-form" data-leader="tool-form" hidden></form>
-    <div class="leader-tool-results" data-leader="tool-results"></div>
-    <p class="leader-run-status" data-leader="tool-status" role="status" hidden></p>
+    <div class="leader-tool-content" data-leader="tool-content">
+      <h2 id="leader-tool-title" data-leader="tool-title"></h2>
+      <p class="leader-run-status" data-leader="tool-help"></p>
+      <form class="leader-tool-form" data-leader="tool-form" hidden></form>
+      <div class="leader-tool-results" data-leader="tool-results"></div>
+      <p class="leader-run-status" data-leader="tool-status" role="status" hidden></p>
+    </div>
     <div class="leader-dialog-actions">
       <button type="button" class="leader-action" data-act="close-tool">关闭</button>
     </div>

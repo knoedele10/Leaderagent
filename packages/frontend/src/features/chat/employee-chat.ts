@@ -4,7 +4,14 @@ import { actionButton, element, requiredElement } from '../../components/workben
 import { bindAnswerDetails, feedbackLabel } from './answer-details.js'
 import { bindEmployeeTools } from './employee-tools.js'
 
-type AnswerPanel = { status: HTMLElement; text: HTMLElement; draft: HTMLElement; draftText: HTMLElement; actions: HTMLElement }
+type AnswerPanel = {
+  status: HTMLElement
+  text: HTMLElement
+  draft: HTMLElement
+  draftText: HTMLElement
+  sources: HTMLElement
+  actions: HTMLElement
+}
 
 export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void) {
   const sidebar = requiredElement(root, '[data-leader="history"]')
@@ -24,7 +31,10 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   const sendError = requiredElement(root, '[data-leader="send-error"]')
   const notice = requiredElement(root, '[data-leader="notice"]')
   const details = bindAnswerDetails(root, announce, sessionExpired)
-  const tools = bindEmployeeTools(root, sessionExpired, openChat)
+  const tools = bindEmployeeTools(root, sessionExpired, openChat, () => {
+    details.closeSource()
+    if (narrowScreen.matches) setSidebarOpen(false)
+  })
   const panels = new Map<string, AnswerPanel>()
   const drafts = new Map<string, string>()
   const pendingRequests = new Map<string, SendMessageRequest>()
@@ -153,6 +163,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       ? '正在生成…'
       : run?.status === 'failed' ? run.error?.message || '本轮生成失败，请重试。' : ''
     panel.status.hidden = !panel.status.textContent
+    panel.sources.replaceChildren()
     panel.actions.replaceChildren()
     if (run?.status === 'failed') {
       panel.actions.append(actionButton('重试', `retry-${turn.id}`, () => { void retryRun(run) }))
@@ -170,7 +181,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       }
       answer.citations.forEach((citation, index) => {
         const label = answer.citations.length > 1 ? `查看原文 · ${citation.title}` : '查看原文'
-        panel.actions.append(actionButton(label, `source-${turn.id}-${index}`, (button) => {
+        panel.sources.append(actionButton(label, `source-${turn.id}-${index}`, (button) => {
           void details.openSource(citation, button)
         }))
       })
@@ -183,6 +194,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
         )
       }
     }
+    panel.sources.hidden = !panel.sources.childElementCount
     panel.actions.hidden = !panel.actions.childElementCount
   }
 
@@ -208,12 +220,13 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       const text = element('p', 'leader-answer-text')
       const draft = element('section', 'leader-reply-draft')
       const draftText = element('p', 'leader-answer-text')
+      const sources = element('div', 'leader-answer-sources')
       const actions = element('div', 'leader-answer-actions')
       draft.append(element('h3', '', '给家长的回复草稿'), draftText)
       status.setAttribute('role', 'status')
-      answer.append(element('h2', 'leader-reply-label', '分身答复'), status, text, draft, actions)
+      answer.append(element('h2', 'leader-reply-label', '分身答复'), status, text, draft, sources, actions)
       exchange.append(answer)
-      panels.set(turn.id, { status, text, draft, draftText, actions })
+      panels.set(turn.id, { status, text, draft, draftText, sources, actions })
       renderAnswer(turn)
       exchange = undefined
     }
@@ -284,6 +297,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   }
 
   async function openChat(id?: string): Promise<void> {
+    tools.closeWorkspace()
     if (!user || busy) return
     const version = ++viewVersion
     stopWatching?.()
@@ -407,8 +421,12 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
 
   setSidebarOpen(!narrowScreen.matches)
   narrowScreen.addEventListener('change', ({ matches }) => setSidebarOpen(!matches))
-  sidebarToggle.addEventListener('click', () => setSidebarOpen(sidebarPanel.hidden))
+  sidebarToggle.addEventListener('click', () => {
+    if (narrowScreen.matches && sidebarPanel.hidden) details.closeSource()
+    setSidebarOpen(sidebarPanel.hidden)
+  })
   sourceToggle.addEventListener('click', () => {
+    if (narrowScreen.matches) setSidebarOpen(false)
     const latestAnswer = active?.turns.findLast((turn) => turn.run?.status === 'completed')?.run?.answer
     details.toggleSources(latestAnswer?.citations ?? [])
   })

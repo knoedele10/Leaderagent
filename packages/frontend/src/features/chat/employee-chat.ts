@@ -440,6 +440,11 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     void openChat()
   })
   topNewChat.addEventListener('click', () => { void openChat() })
+  composer.addEventListener('focusin', () => {
+    if (!narrowScreen.matches) return
+    if (!sidebarPanel.hidden) setSidebarOpen(false)
+    details.closeSource()
+  })
   question.addEventListener('input', () => {
     sendError.textContent = ''
     setDraft(question.value)

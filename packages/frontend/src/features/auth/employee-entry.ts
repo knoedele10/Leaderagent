@@ -113,7 +113,8 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
     showPassword(false)
     entry.hidden = true
     header.hidden = workspace.hidden = false
-    displayName = user.displayName
+    const name = user.displayName.trim()
+    displayName = name && !/^[?？\uFFFD\s]+$/u.test(name) ? name : user.username
     updateIdentity()
     history.replaceState(null, '', '/chat')
     void chat.start(user)

@@ -54,7 +54,7 @@ const mockFixtures: MockFixtureEntry[] = [
       citationId: 'mock-policy-trial-general',
       kind: 'policy',
       title: '试听课预约前通用核对清单与两阶段审核规范',
-      snippet: '预约前须核对学员年级、科目诉求、可约时段与家长联系方式；执行顾问初审后由教务排课复核。',
+      snippet: '预约前须核对学员年级、科目诉求、试听形式和校区／线上条件、可约时段与家长联系方式；执行顾问初审后由教务排课复核。',
       locator: '咨询教务规范 · 第 2.1 条',
       visibility: 'public',
       content:
@@ -258,8 +258,9 @@ function isTrialExecutionQuery(query: string): boolean {
 function detectMissingTrialConditions(
   query: string,
   conditions: KnowledgeRetrieveInput['conditions'],
+  directBooking: boolean,
 ): string[] {
-  if (!isTrialExecutionQuery(query)) return []
+  if (!directBooking && !isTrialExecutionQuery(query)) return []
   const missing: string[] = []
   if (!conditions?.format) {
     missing.push('format')
@@ -275,15 +276,16 @@ function detectMissingTrialConditions(
  */
 export function createMockKnowledgePort(): KnowledgePort {
   return {
-    async retrieve({ viewer, query, conditions, purpose }: KnowledgeRetrieveInput): Promise<KnowledgeRetrieveResult> {
+    async retrieve({ viewer, query, conditions, purpose, scenario, task }: KnowledgeRetrieveInput): Promise<KnowledgeRetrieveResult> {
       const normalizedQuery = query.trim()
       const blockedItems: LeaderReasoningTrace['blockedItems'] = []
 
       // 优先保持原资源冲突示例（兼容既有测试与默认兜底）
       const promoConflict = isPromoConflictQuery(normalizedQuery)
-      const missingConditions = promoConflict ? [] : detectMissingTrialConditions(normalizedQuery, conditions)
+      const directBooking = scenario === 'trial' && task === 'booking'
+      const missingConditions = promoConflict ? [] : detectMissingTrialConditions(normalizedQuery, conditions, directBooking)
 
-      const matchedPublic: Array<{ item: CitationItem; score: number }> = []
+      const matchedPublic: Array<{ item: CitationItem; bookingMatch: boolean; score: number }> = []
       const matchedPrivate: CitationItem[] = []
 
       for (const entry of mockFixtures) {
@@ -307,12 +309,18 @@ export function createMockKnowledgePort(): KnowledgePort {
           matchedPrivate.push(toSummary(entry.detail))
         } else {
           const scopeSpecificity = Number(Boolean(entry.scope?.format)) + Number(Boolean(entry.scope?.campusTokens?.length))
-          matchedPublic.push({ item: toSummary(entry.detail), score: keywordScore + 2 * scopeSpecificity })
+          matchedPublic.push({
+            item: toSummary(entry.detail),
+            bookingMatch: directBooking && entry.detail.citationId === 'mock-policy-trial-general',
+            score: keywordScore + 2 * scopeSpecificity,
+          })
         }
       }
 
       // 未命中任何关键字时不强行凑无关制度，交由上层进入低把握度/追问或人工复核环节
-      const rankedPublic = matchedPublic.sort((a, b) => b.score - a.score).map(entry => entry.item)
+      const rankedPublic = matchedPublic.sort((a, b) =>
+        Number(b.bookingMatch) - Number(a.bookingMatch) || b.score - a.score,
+      ).map(entry => entry.item)
       const citations = purpose === 'fact' ? rankedPublic.filter(item => item.kind === 'fact') : rankedPublic
       const documents = citations.filter((item) => item.kind === 'policy' || item.kind === 'fact')
       const memories = citations.filter((item) => item.kind === 'case' || item.kind === 'judgment')

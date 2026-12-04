@@ -10,6 +10,7 @@ import type { KnowledgePort, KnowledgeReadiness } from './knowledge-adapter/port
 import { RunService } from './run-service.js'
 import { resolveWorkbenchDbPath, WorkbenchStore } from './store/index.js'
 import { OpsStore } from './store/ops-store.js'
+import { WorkbenchToolsStore } from './store/workbench-tools.js'
 import { createAdminRoutes } from './routes/admin-routes.js'
 import { createReviewRoutes } from './routes/review-routes.js'
 import { OpsError } from './routes/ops-http.js'
@@ -17,6 +18,7 @@ import { applyCorsHeaders, getAllowedOrigins, HttpRouteError, readJsonBody, send
 import { conversationRoutes } from './routes/conversation-routes.js'
 import { handleKnowledgeRoutes, MemoryReviewError } from './routes/knowledge-routes.js'
 import { runRoutes } from './routes/run-routes.js'
+import { handleWorkbenchToolRoutes } from './routes/workbench-tool-routes.js'
 import { handleUiRoutes } from './ui/ui-routes.js'
 
 export interface WorkbenchAppOptions {
@@ -76,6 +78,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     ? attachBrainKnowledgeSync(rawBrain, liveKnowledge)
     : { brain: rawBrain, sync: undefined }
   const ops = new OpsStore(store.db)
+  const toolsStore = new WorkbenchToolsStore(store.db)
   const modelSettings = createModelSettingsStore({ dbPath })
   const gateway = options.gateway ?? createModelGateway(() => modelSettings.getGatewayConfig())
   const adminRoutes = createAdminRoutes({ store, ops, brain, liveKnowledge, syncKnowledge, modelSettings })
@@ -207,6 +210,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
       requireAuthenticatedUser, openSseResponses,
     }
     if (await handleKnowledgeRoutes({ ...context, checkKnowledgeReadiness, knowledgeMode })) return
+    if (await handleWorkbenchToolRoutes({ ...context, parsedUrl, toolsStore, knowledgeMode })) return
     if (pathname.startsWith('/api/runs/')) return runRoutes(context)
     if (/^\/api\/(?:conversations|citations|answers)(?:\/|$)/.test(pathname)) return conversationRoutes(context)
 

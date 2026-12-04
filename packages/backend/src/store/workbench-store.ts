@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type {
   AccountStatus,
+  AnswerSource,
   ApiError,
   AuthUser,
   ConversationDetail,
@@ -9,6 +10,7 @@ import type {
   ConversationSummary,
   ConversationTurn,
   RunAnswer,
+  RunFeedback,
   RunSnapshot,
   RunStatus,
   RunTraceStep,
@@ -379,7 +381,9 @@ export class WorkbenchStore {
     const latestRunByAssistantTurn = new Map<string, RunSnapshot>()
     for (const runRow of runRows) {
       if (!latestRunByAssistantTurn.has(runRow.assistant_turn_id)) {
-        latestRunByAssistantTurn.set(runRow.assistant_turn_id, mapRunRow(runRow))
+        const snapshot = mapRunRow(runRow)
+        this.attachFeedbackForOwner(snapshot, runRow.answer_id, userId)
+        latestRunByAssistantTurn.set(runRow.assistant_turn_id, snapshot)
       }
     }
 
@@ -605,7 +609,10 @@ export class WorkbenchStore {
         WHERE r.id = ? AND c.user_id = ?
       `)
       .get(runId, userId) as RunRow | undefined
-    return row ? mapRunRow(row) : null
+    if (!row) return null
+    const snapshot = mapRunRow(row)
+    this.attachFeedbackForOwner(snapshot, row.answer_id, userId)
+    return snapshot
   }
 
   getRunById(runId: string): RunSnapshot | null {
@@ -754,6 +761,38 @@ export class WorkbenchStore {
   }
 
   // ==================== Feedback ====================
+
+  /**
+   * 按回答与归属人读取已保存反馈；回答须属于该用户会话，反馈也须为该用户所提交。
+   */
+  getFeedbackForAnswer(answerId: string, userId: string): RunFeedback | null {
+    const row = this.db
+      .prepare(`
+        SELECT f.id, f.reason
+        FROM feedback f
+        JOIN runs r ON r.answer_id = f.answer_id
+        JOIN conversations c ON c.id = r.conversation_id
+        WHERE f.answer_id = ? AND f.user_id = ? AND c.user_id = ?
+      `)
+      .get(answerId, userId, userId) as { id: string; reason: string } | undefined
+    return row ? { feedbackId: row.id, reason: row.reason } : null
+  }
+
+  getAnswerForOwner(answerId: string, userId: string): { source: AnswerSource; answer: RunAnswer } | null {
+    const row = this.db.prepare(`
+      SELECT r.conversation_id, r.answer_json FROM runs r
+      JOIN conversations c ON c.id = r.conversation_id
+      WHERE r.answer_id = ? AND r.status = 'completed' AND c.user_id = ?
+    `).get(answerId, userId) as { conversation_id: string; answer_json: string } | undefined
+    const answer = row && safeParseJson<RunAnswer | null>(row.answer_json, null)
+    return row && answer ? { source: { answerId, conversationId: row.conversation_id }, answer } : null
+  }
+
+  private attachFeedbackForOwner(snapshot: RunSnapshot, answerId: string | null, userId: string): void {
+    if (!answerId) return
+    const feedback = this.getFeedbackForAnswer(answerId, userId)
+    if (feedback) snapshot.feedback = feedback
+  }
 
   submitFeedback(input: { answerId: string; userId: string; reason: string; nowIso?: string }): SubmitFeedbackResponse | null {
     const runOwner = this.db

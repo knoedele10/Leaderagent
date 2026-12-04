@@ -189,7 +189,10 @@ export function analyzeTurn(input: {
   const campus = detectCampus(prompt) ?? previous?.campus
   const format = detectFormat(prompt) ?? previous?.format
   const refundStage = scenario === 'refund' ? detectRefundStage(prompt) ?? previous?.refundStage : undefined
-  const task = scenario === 'refund' ? detectRefundTask(prompt) ?? previous?.task : undefined
+  const asksDirectTrialBooking = scenario === 'trial' && /(?:能(?:不能)?|可以)直接(?:约|排)(?:试听|课)?吗/.test(prompt)
+  const task = scenario === 'refund' ? detectRefundTask(prompt) ?? previous?.task
+    : scenario === 'trial' ? (asksDirectTrialBooking ? 'booking' : previous?.task)
+    : undefined
   const courseType = explicitValue(prompt, /(?:课程类型|课程类别|班型)[：:]\s*([^，。？?,\s]{1,24})/) ?? previous?.courseType
   const learnerGroup = explicitValue(prompt, /(?:学员类型|学员范围|学员类别)[：:]\s*([^，。？?,\s]{1,24})/) ?? previous?.learnerGroup
   const conditions: KnowledgeConditions = {
@@ -221,7 +224,7 @@ export function analyzeTurn(input: {
 
   const requiresOfficialPolicy = OFFICIAL_POLICY_PATTERN.test(signal)
   const isFact = FACT_QUESTION.test(prompt) && !POLICY_QUESTION.test(prompt)
-  const asksPolicy = POLICY_QUESTION.test(signal) || LEGACY_POLICY_TOPIC.test(signal)
+  const asksPolicy = POLICY_QUESTION.test(signal) || LEGACY_POLICY_TOPIC.test(signal) || task === 'booking'
   const isValueObjection = VALUE_OBJECTION.test(signal) && !requiresOfficialPolicy && !MONETARY_RISK.test(signal)
   const asksCase = CASE_QUESTION.test(signal) || isValueObjection
   const isContextlessOpening = isBareOpening(prompt)

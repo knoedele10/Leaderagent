@@ -83,6 +83,21 @@ npm run knowledge:search -- "预约试听前要核实哪些信息？" --samples
 
 管理员上传 `kb_rules` 可修改当前有效的已发布规则，规则和全文检索索引会在同一个 SQLite 事务更新。历史版与已撤回版不能通过规则上传或重传文件重新激活；文档正文变更仍需新版本。
 
+### 5. 一键安装本地检索模型（bge-m3）
+
+Python 大脑语义检索默认通过本地 Ollama 的 `bge-m3:latest` 生成向量。Windows 环境可直接运行一键安装脚本：
+
+```bat
+scripts\install-bge-m3.bat
+```
+
+脚本执行逻辑：
+
+1. 自动检测本地 Ollama；如未安装且系统存在 `winget`，尝试安装 `Ollama.Ollama`。
+2. 若脚本同目录、当前工作目录或 `.data\` 下已放置离线包 `bge-m3-ollama.zip`，则直接离线解压；否则从 GitHub Release（tag `models-bge-m3`）自动下载并校验 SHA-256（可通过环境变量 `BGE_M3_URL` 覆盖下载地址）。
+3. 解压 `manifests` 与 `blobs` 到 `%OLLAMA_MODELS%`（未设置时默认 `%USERPROFILE%\.ollama\models`），校对主权重 blob 校验和后验证 `http://127.0.0.1:11434/v1/embeddings` 可用性。
+4. 自动化/非交互调用可传 `--no-pause` 或设置 `BGE_M3_NO_PAUSE=1`。
+
 ---
 
 ## 项目文档导航

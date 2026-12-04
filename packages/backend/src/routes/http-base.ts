@@ -145,6 +145,7 @@ export function projectRunSnapshotForViewer(snapshot: RunSnapshot, role: UserRol
     ...(role === 'admin' && snapshot.modelId ? { modelId: snapshot.modelId } : {}),
     ...(projectedAnswer ? { answer: projectedAnswer } : {}),
     ...(snapshot.error ? { error: snapshot.error } : {}),
+    ...(snapshot.feedback ? { feedback: snapshot.feedback } : {}),
   }
   return projected
 }

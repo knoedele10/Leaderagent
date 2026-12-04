@@ -1,12 +1,139 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Leader 数字分身工作台</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="./dist/main.js"></script>
-  </body>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Leaderagent · 员工工作台</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <link rel="stylesheet" href="/login.css">
+</head>
+<body>
+<section class="desk" data-screen="员工对话工作台" data-group="员工" aria-label="员工对话工作台">
+  <header class="leader-top" data-leader="workbench-header" hidden>
+    <div class="leader-name"><span class="leader-logo" aria-hidden="true">L</span><strong>Leaderagent</strong></div>
+  </header>
+  <div class="leader-entry" data-leader="entry" data-theme="nord">
+    <main class="leader-auth-stack" aria-labelledby="leader-login-title">
+      <div class="leader-name leader-auth-brand"><span class="leader-logo" aria-hidden="true">L</span><strong>Leaderagent</strong></div>
+      <div class="leader-entry-card" data-slot="card">
+        <h1 id="leader-login-title" data-slot="card-title">登录员工工作台</h1>
+        <p class="leader-auth-check" data-leader="session-status" role="status">
+          <span class="leader-auth-spinner" aria-hidden="true"></span><span>正在检查登录状态…</span>
+        </p>
+        <div class="leader-auth-sr" data-leader="login-announcement" role="status" aria-atomic="true"></div>
+        <div class="leader-auth-alert" data-slot="alert" data-leader="login-notice" hidden>
+          <p data-leader="login-error"></p>
+        </div>
+        <form class="leader-entry-form" data-slot="field-group" data-leader="login" novalidate hidden>
+          <div class="leader-auth-field" data-slot="field" data-leader="username-field">
+            <label for="leader-login-username" data-slot="field-label">账号</label>
+            <div class="leader-auth-input" data-slot="input-group">
+              <input id="leader-login-username" data-act="username" data-slot="input-group-control" name="username"
+                placeholder="输入员工账号" aria-describedby="leader-login-username-error"
+                autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32">
+            </div>
+            <p id="leader-login-username-error" class="leader-auth-field-error" data-slot="field-error" data-leader="username-error" hidden></p>
+          </div>
+          <div class="leader-auth-field" data-slot="field" data-leader="password-field">
+            <label for="leader-login-password" data-slot="field-label">密码</label>
+            <div class="leader-auth-input" data-slot="input-group">
+              <input id="leader-login-password" data-act="password" data-slot="input-group-control" name="password"
+                type="password" placeholder="输入密码" aria-describedby="leader-login-password-error"
+                autocomplete="current-password" required maxlength="128" spellcheck="false">
+              <button type="button" class="leader-auth-toggle" data-slot="input-group-button"
+                data-act="toggle-password" aria-controls="leader-login-password" aria-label="显示密码">显示</button>
+            </div>
+            <p id="leader-login-password-error" class="leader-auth-field-error" data-slot="field-error" data-leader="password-error" hidden></p>
+          </div>
+          <button type="submit" class="leader-primary leader-auth-submit" data-slot="button" data-act="sign-in">
+            <span class="leader-auth-spinner" data-slot="spinner" data-leader="login-spinner" aria-hidden="true" hidden></span>
+            <span data-leader="login-button-label">登录</span>
+          </button>
+        </form>
+      </div>
+      <p class="leader-auth-help">登录遇到问题，请联系项目组。</p>
+    </main>
+  </div>
+  <div class="leader-grid" data-leader="workspace" hidden>
+    <aside class="leader-sidebar" aria-label="对话导航">
+      <button type="button" class="leader-new" data-act="new-chat">＋ 新建对话</button>
+      <h2>历史会话</h2>
+      <div class="leader-history" data-leader="history"></div>
+      <details class="leader-account" data-leader="account-settings">
+        <summary data-act="account-settings">
+          <span class="leader-account-icon" aria-hidden="true">⚙</span>
+          <span class="leader-account-name" data-leader="identity">员工工作台</span>
+          <span class="leader-account-arrow" aria-hidden="true">⌃</span>
+        </summary>
+        <nav class="leader-extra-nav" aria-label="账号菜单">
+          <div class="leader-account-panel" data-leader="account-menu">
+            <p class="leader-account-heading" data-leader="account-heading">员工工作台</p>
+            <button type="button" class="leader-account-link" data-act="show-settings"><span class="leader-account-icon" aria-hidden="true">⚙</span>设置<span class="leader-account-next" aria-hidden="true">›</span></button>
+            <div class="leader-account-separator" aria-hidden="true"></div>
+            <button type="button" class="leader-account-link" data-act="sign-out">退出登录</button>
+          </div>
+          <div class="leader-account-panel" data-leader="settings-menu" hidden>
+            <button type="button" class="leader-account-link" data-act="back-account-menu"><span aria-hidden="true">‹</span>返回账号菜单</button>
+            <p class="leader-account-heading">设置</p>
+            <button type="button" class="leader-account-link" data-act="open-knowledge">知识库</button>
+            <button type="button" class="leader-account-link" data-act="open-memory">我的记忆</button>
+          </div>
+        </nav>
+      </details>
+    </aside>
+    <main class="leader-chat" aria-label="当前对话">
+      <div class="leader-thread" data-leader="thread">
+        <div class="leader-welcome" data-leader="welcome">
+          <h1>向分身提问</h1>
+          <p>从一个教务问题开始，回答附可查看的依据。</p>
+          <div class="leader-example-grid">
+            <button class="leader-example" type="button" data-act="example-draft"><span aria-hidden="true">↗</span>家长想约线上试听，能直接排吗？我怎么回？</button>
+            <button class="leader-example" type="button" data-act="example-checklist"><span aria-hidden="true">↗</span>预约试听前要核对什么？</button>
+            <button class="leader-example" type="button" data-act="example-status"><span aria-hidden="true">↗</span>学员已经约上试听了吗？</button>
+            <button class="leader-example" type="button" data-act="example-review"><span aria-hidden="true">↗</span>教务内部审核说明可以看吗？</button>
+          </div>
+        </div>
+        <p class="leader-run-status" data-leader="chat-status" role="status" hidden></p>
+        <div data-leader="exchanges"></div>
+      </div>
+      <form class="leader-composer" data-leader="composer">
+        <div class="leader-input-row">
+          <textarea data-act="question" aria-label="输入问题" placeholder="输入你的问题…" rows="1" maxlength="4000"></textarea>
+          <button type="submit" class="leader-primary" data-act="send" disabled>发送</button>
+        </div>
+        <p class="leader-help" data-leader="send-error" role="status"></p>
+        <p class="leader-help">Enter 发送 · Shift+Enter 换行</p>
+      </form>
+    </main>
+    <aside class="leader-drawer" data-leader="drawer" aria-label="依据与原文" hidden>
+      <div class="leader-drawer-head"><h2>依据与原文</h2><button type="button" class="leader-action" data-act="close-source">关闭</button></div>
+      <div class="leader-source" data-leader="source" role="status"></div>
+    </aside>
+    <p class="leader-notice no-drag" data-leader="notice" role="status" hidden></p>
+  </div>
+  <dialog data-leader="feedback" aria-labelledby="leader-feedback-title">
+    <form data-leader="feedback-form">
+      <h2 id="leader-feedback-title">反馈问题</h2>
+      <label for="leader-reason">反馈原因</label>
+      <textarea id="leader-reason" data-act="feedback-reason" rows="3" required minlength="2" maxlength="1000"></textarea>
+      <p class="leader-feedback-error" data-leader="feedback-error" role="status"></p>
+      <div class="leader-dialog-actions">
+        <button type="button" class="leader-action" data-act="cancel-feedback">取消</button>
+        <button type="submit" class="leader-primary" data-act="submit-feedback" disabled>提交反馈</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="leader-tool-modal" data-leader="tool-modal" aria-labelledby="leader-tool-title">
+    <h2 id="leader-tool-title" data-leader="tool-title"></h2>
+    <p class="leader-run-status" data-leader="tool-help"></p>
+    <form class="leader-tool-form" data-leader="tool-form" hidden></form>
+    <div class="leader-tool-results" data-leader="tool-results"></div>
+    <p class="leader-run-status" data-leader="tool-status" role="status" hidden></p>
+    <div class="leader-dialog-actions">
+      <button type="button" class="leader-action" data-act="close-tool">关闭</button>
+    </div>
+  </dialog>
+</section>
+  <script type="module" src="/dist/main.js"></script>
+</body>
 </html>

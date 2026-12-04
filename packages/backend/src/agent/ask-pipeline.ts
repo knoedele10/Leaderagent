@@ -573,17 +573,32 @@ export async function executeAskPipeline(input: AskPipelineInput): Promise<AskPi
   }
   const nextClarifyRounds = inClarificationStage ? previousClarifyRounds + 1 : 0
   const finalRiskFlags = [...riskFlagSet]
+  const pendingLeaderConfirm = !verifiedRecord && (finalRiskFlags.length > 0 || kind === 'needs_verification' ||
+    (kind === 'insufficient' && (clarifyCapped || previousClarifyRounds >= 2)))
+  const wantsTrialReply = understanding.scenario === 'trial' &&
+    /怎么回|回复|话术|怎么说|怎么和家长/.test(effectiveQuery)
+  let replyDraft: string | undefined
+  if (kind === 'answered' && understanding.intent !== 'realtime_record' && wantsTrialReply &&
+    !pendingLeaderConfirm && finalCitations.some(item => item.kind === 'policy' && item.title.includes('试听'))) {
+    const { campus, format } = understanding.conditions
+    const formatLabel = format === 'online' ? '线上' : format === 'offline' ? '线下' : ''
+    const details = ['近期可参加的时段']
+    if (!format) details.unshift('希望线上还是线下试听')
+    if (!campus && format !== 'online') details.unshift('意向校区')
+    replyDraft = '您好，我先帮您核对' + formatLabel + '试听安排。方便告诉我' + details.join('、') +
+      '吗？等教务确认后，我再把具体时间和参加方式发给您。'
+  }
   const answer: RunAnswer = {
     id: 'ans_' + randomUUID(),
     kind,
     conclusion,
     steps,
     ...(followUp ? { followUp } : {}),
+    ...(replyDraft ? { replyDraft } : {}),
     ...(clarifications.length > 0 ? { clarifications } : {}),
     confidence,
     riskFlags: finalRiskFlags,
-    pendingLeaderConfirm: !verifiedRecord && (finalRiskFlags.length > 0 || kind === 'needs_verification' ||
-      (kind === 'insufficient' && (clarifyCapped || previousClarifyRounds >= 2))),
+    pendingLeaderConfirm,
     citations: finalCitations,
     ...(leaderTrace ? { leaderTrace } : {}),
   }

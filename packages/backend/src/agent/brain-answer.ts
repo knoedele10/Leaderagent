@@ -9,6 +9,7 @@ import { analogicalActions, cardApplies, choosePrinciples, isPrinciple, transfer
 import { redactAnalogicalSpecifics } from './brain-claims.js'
 import { analogicalDraft, createEvidenceResolver } from './brain-evidence.js'
 import { composeBrainAnswer } from './brain-response.js'
+import { buildTrialReplyDraft } from './ask-draft.js'
 import { generateOpenClarification } from './open-clarification.js'
 import { LOCAL_FALLBACK_MODEL_ID } from './model-gateway.js'
 
@@ -217,6 +218,11 @@ export async function answerWithBrain(input: {
     answer.confidence = evidenceItems.some(c => c.kind === 'policy') ? 'high' : 'medium'
     answer.pendingLeaderConfirm = highRisk
   }
+  const replyDraft = buildTrialReplyDraft({
+    understanding, kind: answer.kind, citations: answer.citations,
+    effectiveQuery: query, pendingLeaderConfirm: answer.pendingLeaderConfirm,
+  })
+  if (replyDraft) answer.replyDraft = replyDraft
   const nextConditions = { ...understanding.conditions }
   nextConditions.activeQuestion = ((!understanding.topicReset && relatedQuestion) || run.prompt.trim()).slice(0, 400)
   if (clarifying) nextConditions.pendingQuestion = query.slice(-1200)

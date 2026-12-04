@@ -55,7 +55,6 @@ export interface RunningWorkbenchServer {
 export function createWorkbenchApp(options: WorkbenchAppOptions = {}): WorkbenchApp {
   const dbPath = options.dbPath ?? resolveWorkbenchDbPath()
   const store = new WorkbenchStore(dbPath)
-  const toolsStore = new WorkbenchToolsStore(store.db)
   store.recoverInterruptedRuns()
 
   const auth = new AuthService(store)
@@ -79,6 +78,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     ? attachBrainKnowledgeSync(rawBrain, liveKnowledge)
     : { brain: rawBrain, sync: undefined }
   const ops = new OpsStore(store.db)
+  const toolsStore = new WorkbenchToolsStore(store.db)
   const modelSettings = createModelSettingsStore({ dbPath })
   const gateway = options.gateway ?? createModelGateway(() => modelSettings.getGatewayConfig())
   const adminRoutes = createAdminRoutes({ store, ops, brain, liveKnowledge, syncKnowledge, modelSettings })

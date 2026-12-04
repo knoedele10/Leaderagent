@@ -1,3 +1,4 @@
+import type { URL } from 'node:url'
 import type {
   ActionDraftResponse,
   CreateExperienceCandidateRequest,
@@ -8,11 +9,13 @@ import type { WorkbenchToolsStore } from '../store/workbench-tools.js'
 import { decodeSegment, readJsonBody, sendApiError, sendJson } from './http-base.js'
 import type { RouteContext } from './route-context.js'
 
-export async function handleWorkbenchToolRoutes(context: RouteContext & {
+export interface WorkbenchToolRouteContext extends RouteContext {
   parsedUrl: URL
   toolsStore: WorkbenchToolsStore
   knowledgeMode: 'mock' | 'service'
-}): Promise<boolean> {
+}
+
+export async function handleWorkbenchToolRoutes(context: WorkbenchToolRouteContext): Promise<boolean> {
   const { method, pathname, parsedUrl, req, res, store, toolsStore, knowledge, knowledgeMode, requireAuthenticatedUser } = context
 
   if (pathname === '/api/memory/items' && (method === 'GET' || method === 'POST')) {
@@ -27,8 +30,8 @@ export async function handleWorkbenchToolRoutes(context: RouteContext & {
     const requestId = typeof body?.requestId === 'string' ? body.requestId.trim() : ''
     const content = typeof body?.content === 'string' ? body.content.trim() : ''
     const answerId = typeof body?.answerId === 'string' ? body.answerId.trim() : ''
-    if (!requestId || requestId.length > 128 || !content || content.length > 1000 ||
-      (body?.answerId !== undefined && (!answerId || answerId.length > 128))) {
+    if (!requestId || requestId.length > 128 || !content || content.length > 1000
+      || (body?.answerId !== undefined && (!answerId || answerId.length > 128))) {
       sendApiError(res, 400, 'INVALID_INPUT', '请填写 1–1000 字的记忆，并提供有效的请求编号与可选的回答编号。')
       return true
     }
@@ -63,8 +66,8 @@ export async function handleWorkbenchToolRoutes(context: RouteContext & {
     const query = parsedUrl.searchParams.get('q')?.trim() ?? ''
     const campus = parsedUrl.searchParams.get('campus')?.trim()
     const format = parsedUrl.searchParams.get('format')
-    if (!query || query.length > 200 || (campus && campus.length > 100) ||
-      (format !== null && format !== 'online' && format !== 'offline')) {
+    if (!query || query.length > 200 || (campus && campus.length > 100)
+      || (format !== null && format !== 'online' && format !== 'offline')) {
       sendApiError(res, 400, 'INVALID_INPUT', '请填写 1–200 字的搜索词，并检查校区与试听形式。')
       return true
     }
@@ -90,8 +93,8 @@ export async function handleWorkbenchToolRoutes(context: RouteContext & {
 
   const answerToolMatch = pathname.match(/^\/api\/answers\/([^/]+)\/(action-draft|experience-candidate)$/)
   if (answerToolMatch?.[1] && (
-    (method === 'GET' && answerToolMatch[2] === 'action-draft') ||
-    (method === 'POST' && answerToolMatch[2] === 'experience-candidate')
+    (method === 'GET' && answerToolMatch[2] === 'action-draft')
+    || (method === 'POST' && answerToolMatch[2] === 'experience-candidate')
   )) {
     const user = requireAuthenticatedUser(req, res)
     if (!user) return true
@@ -113,8 +116,7 @@ export async function handleWorkbenchToolRoutes(context: RouteContext & {
       sendApiError(res, 400, 'INVALID_INPUT', '请填写 2–1000 字的脱敏经验摘要。')
       return true
     }
-    const citationIds = [...new Set(answer.citations.filter((item) => item.visibility === 'public')
-      .map((item) => item.citationId))]
+    const citationIds = [...new Set(answer.citations.filter((c) => c.visibility === 'public').map((c) => c.citationId))]
     if (!citationIds.length) {
       sendApiError(res, 400, 'INVALID_INPUT', '有公开依据的答复才可提交候选经验。')
       return true

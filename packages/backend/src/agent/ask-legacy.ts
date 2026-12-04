@@ -4,7 +4,7 @@ import type { KnowledgeConditions, KnowledgeRetrieveResult } from '../knowledge-
 import { MAX_BRAIN_CLARIFY_ROUNDS as MAX_CLARIFY_ROUNDS } from './brain-answer.js'
 import type { AskPipelineInput, AskPipelineOutput } from './ask-pipeline.js'
 import {
-  buildDeterministicDraft, eligibleCitations, emitChunkedText, formatStreamableReplyText,
+  buildDeterministicDraft, buildTrialReplyDraft, eligibleCitations, emitChunkedText, formatStreamableReplyText,
   normalizeSelectedCitations, pickFallbackCitations,
 } from './ask-draft.js'
 import { buildContextualClarifications } from './ask-clarify.js'
@@ -198,6 +198,8 @@ export async function executeLegacyAsk(params: {
   }
   const nextClarifyRounds = inClarificationStage ? activeClarifyRounds + 1 : 0
   const finalRiskFlags = [...riskFlagSet]
+  const pendingLeaderConfirm = !verifiedRecord && (finalRiskFlags.length > 0 || kind === 'needs_verification'
+    || (kind === 'insufficient' && (clarifyCapped || activeClarifyRounds >= MAX_CLARIFY_ROUNDS)))
   const answer: RunAnswer = {
     id: `ans_${randomUUID()}`,
     kind,
@@ -207,8 +209,7 @@ export async function executeLegacyAsk(params: {
     ...(clarifications.length > 0 ? { clarifications } : {}),
     confidence,
     riskFlags: finalRiskFlags,
-    pendingLeaderConfirm: !verifiedRecord && (finalRiskFlags.length > 0 || kind === 'needs_verification'
-      || (kind === 'insufficient' && (clarifyCapped || activeClarifyRounds >= MAX_CLARIFY_ROUNDS))),
+    pendingLeaderConfirm,
     citations: finalCitations,
     ...(leaderTrace ? { leaderTrace } : {}),
   }
@@ -262,5 +263,9 @@ export async function executeLegacyAsk(params: {
     await emitChunkedText(finalText, input.onDelta, input.signal)
   }
 
+  const replyDraft = buildTrialReplyDraft({
+    understanding, kind, citations: answer.citations, effectiveQuery, pendingLeaderConfirm,
+  })
+  if (replyDraft) answer.replyDraft = replyDraft
   return { answer, finalText, nextConditions, nextClarifyRounds }
 }

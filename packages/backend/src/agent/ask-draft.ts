@@ -164,3 +164,24 @@ export function normalizeSelectedCitations(
   }
   return verified
 }
+
+export function buildTrialReplyDraft(input: {
+  understanding: UnderstandResult
+  kind: RunAnswer['kind']
+  citations: CitationItem[]
+  effectiveQuery: string
+  pendingLeaderConfirm: boolean
+}): string | undefined {
+  const { understanding, kind, citations, effectiveQuery, pendingLeaderConfirm } = input
+  const wantsTrialReply = understanding.scenario === 'trial' && /怎么回|回复|话术|怎么说|怎么和家长/.test(effectiveQuery)
+  if (kind !== 'answered' || understanding.intent === 'realtime_record' || !wantsTrialReply || pendingLeaderConfirm) {
+    return undefined
+  }
+  if (!citations.some(item => item.kind === 'policy' && item.visibility === 'public' && item.title.includes('试听'))) return undefined
+  const { campus, format } = understanding.conditions
+  const formatLabel = format === 'online' ? '线上' : format === 'offline' ? '线下' : ''
+  const details = ['近期可参加的时段']
+  if (!format) details.unshift('希望线上还是线下试听')
+  if (!campus && format !== 'online') details.unshift('意向校区')
+  return `您好，我先帮您核对${formatLabel}试听安排。方便告诉我${details.join('、')}吗？等教务确认后，我再把具体时间和参加方式发给您。`
+}

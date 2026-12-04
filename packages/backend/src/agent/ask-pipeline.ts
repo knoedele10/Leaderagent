@@ -10,24 +10,6 @@ import { getBusinessRecordId, lookupBusinessRecord, type BusinessRecordPort } fr
 import type { ModelGateway } from './model-gateway.js'
 import { analyzeTurn, isSameTaskFollowUp, isTopicReset } from './understand.js'
 
-function withTrialReply(output: AskPipelineOutput, understanding: ReturnType<typeof analyzeTurn>, query: string): AskPipelineOutput {
-  const { answer } = output
-  if (understanding.scenario !== 'trial' || !/怎么回|回复|话术|怎么说|怎么和家长/.test(query) ||
-    answer.kind !== 'answered' || answer.pendingLeaderConfirm ||
-    !answer.citations.some(item => item.kind === 'policy' && item.visibility === 'public' && item.title.includes('试听'))) {
-    return output
-  }
-
-  const { campus, format } = understanding.conditions
-  const formatLabel = format === 'online' ? '线上' : format === 'offline' ? '线下' : ''
-  const details = ['近期可参加的时段']
-  if (!format) details.unshift('希望线上还是线下试听')
-  if (!campus && format !== 'online') details.unshift('意向校区')
-  const replyDraft = '您好，我先帮您核对' + formatLabel + '试听安排。方便告诉我' + details.join('、') +
-    '吗？等教务确认后，我再把具体时间和参加方式发给您。'
-  return { ...output, answer: { ...answer, replyDraft } }
-}
-
 export interface AskPipelineInput {
   viewer: ViewerContext
   prompt: string
@@ -132,18 +114,16 @@ export async function executeAskPipeline(input: AskPipelineInput): Promise<AskPi
     ensureNotAborted()
     const retrievalMs = Math.round((performance.now() - retrievalStart) * 100) / 100
     if (brain?.ok) {
-      const output = await answerWithBrain({
+      return answerWithBrain({
         run: input, brain: brain.value, knowledge: evidence, understanding,
         query: effectiveQuery, relatedQuestion, rounds: activeClarifyRounds, retrievalMs,
       })
-      return withTrialReply(output, understanding, effectiveQuery)
     }
     retrieval = evidence
   }
 
-  const output = await executeLegacyAsk({
+  return executeLegacyAsk({
     input, understanding, retrieval, effectiveQuery, currentQuestion, relatedQuestion,
     activeClarifyRounds, needsRefundTask, verifiedRecord, recordId, retrievalStart, ensureNotAborted,
   })
-  return withTrialReply(output, understanding, effectiveQuery)
 }

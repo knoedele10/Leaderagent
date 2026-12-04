@@ -24,6 +24,15 @@ test('mock knowledge port isolates private citations and reasoning trace by view
   const empPrivatePreview = await port.preview({ userId: 'u-emp', role: 'employee' }, 'mock-judgment-private-001')
   assert.deepEqual(empPrivatePreview, { status: 'forbidden' })
 
+  const adminResult = await port.retrieve({
+    viewer: { userId: 'u-adm', role: 'admin' },
+    query: '资源冲突怎么排期？',
+  })
+  assert.equal(adminResult.leaderTrace, undefined)
+
+  const adminPrivatePreview = await port.preview({ userId: 'u-adm', role: 'admin' }, 'mock-judgment-private-001')
+  assert.deepEqual(adminPrivatePreview, { status: 'forbidden' })
+
   const leaderPrivatePreview = await port.preview({ userId: 'u-lead', role: 'leader' }, 'mock-judgment-private-001')
   assert.equal(leaderPrivatePreview.status, 'ok')
 

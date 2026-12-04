@@ -7,7 +7,7 @@ import { startWorkbenchServer } from '../src/app.js'
 
 test('Employee tools persist on restart, isolate owners and reuse stored answers', async () => {
   const directory = mkdtempSync(join(import.meta.dirname, 'workbench-tools-'))
-  const options = { dbPath: join(directory, 'workbench.sqlite'), port: 0 }
+  const options = { dbPath: join(directory, 'workbench.sqlite'), port: 0, knowledgeMode: 'mock' as const }
   let server = await startWorkbenchServer(options)
 
   async function call(path: string, status: number, cookie?: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {

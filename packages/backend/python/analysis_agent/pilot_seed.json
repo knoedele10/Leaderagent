@@ -1,0 +1,102 @@
+[
+  {
+    "citation_id": "mock-policy-001",
+    "kind": "policy",
+    "title": "重点客户交付优先级与变更审核规范（Mock）",
+    "text": "已书面确认交付节点的客户项目，资源冲突时优先保障按期履约；若确需延期，须先与客户沟通并报备负责人。",
+    "locator": "制度占位 · 第 1 版",
+    "version": "v1",
+    "visibility": "public",
+    "scope": {"campus": {"kind": "all"}, "format": "any"}
+  },
+  {
+    "citation_id": "mock-judgment-private-001",
+    "kind": "judgment",
+    "title": "领导内部原则：对内部探索类需求的排期态度（Mock）",
+    "text": "资源紧张时，内部探索类需求不与已承诺客户项目争抢交付人力，延后一周复议。",
+    "locator": "领导外脑 · SELF-MOCK-01（私密）",
+    "version": "v1",
+    "visibility": "private",
+    "scope": {"campus": {"kind": "all"}, "format": "any"}
+  },
+  {
+    "citation_id": "mock-policy-trial-general",
+    "kind": "policy",
+    "title": "试听课预约前通用核对清单与两阶段审核规范",
+    "text": "试听课预约前置核对四要素：1）学员当前年级与薄弱科目；2）试听形式偏好与校区/线上条件；3）家长近期两段可约时间；4）家长接收通知的联系方式。审核采用串联两阶段：顾问初审信息完整度后，再流转教务排课复核锁定师资，严禁跳步直接口头承诺时段。",
+    "locator": "咨询教务规范 · 第 2.1 条",
+    "version": "v1",
+    "visibility": "public",
+    "scope": {"campus": {"kind": "all"}, "format": "any"}
+  },
+  {
+    "citation_id": "mock-policy-trial-sh-offline",
+    "kind": "policy",
+    "title": "上海徐汇校区线下试听与改期执行细则",
+    "text": "上海徐汇校区线下试听课：教务复核通过后提前 24 小时锁定教室并发送校区门禁/签到码；若家长申请改期，须在开课前至少 6 小时在教务单中登记变更并释放教室资源，不足 6 小时改期须同步值班教务确认空余教室。",
+    "locator": "徐汇校区执行细则 · 第 3.2 条",
+    "version": "v1",
+    "visibility": "public",
+    "scope": {"campus": {"kind": "specific", "names": ["上海徐汇校区"]}, "format": "offline"}
+  },
+  {
+    "citation_id": "mock-policy-trial-online",
+    "kind": "policy",
+    "title": "线上直播试听执行与改期细则",
+    "text": "线上直播试听课：不占用实体教室，教务复核排定老师后，顾问应在开课前 15 分钟发送专属直播间链接与麦克风/屏幕共享自检卡；若需改期，至少提前 2 小时联系教务同步授课老师档期，可快速顺延下一可用时段。",
+    "locator": "线上交付规范 · 第 1.4 条",
+    "version": "v1",
+    "visibility": "public",
+    "scope": {"campus": {"kind": "all"}, "format": "online"}
+  },
+  {
+    "citation_id": "mock-policy-handover-enroll",
+    "kind": "policy",
+    "title": "顾问交接班与正式报名前置核对规范",
+    "text": "1）交接班要求：在交接记录中写明家长核心诉求、已告知边界、未完事项及约定下次联系时间，严禁口头单线转述。2）正式报名前核对：确认课程包版本、课时数、实际实付单价与退费阶梯条款由家长书面/电子确认后方可发起签约收款。",
+    "locator": "咨询运营手册 · 第 4 章",
+    "version": "v1",
+    "visibility": "public",
+    "scope": {"campus": {"kind": "all"}, "format": "any"}
+  },
+  {
+    "citation_id": "mock-case-parent-reply",
+    "kind": "case",
+    "title": "沟通案例：家长嫌试听审核流程慢时的安抚话术",
+    "text": "适用情境：家长抱怨试听还要初审+复核太麻烦。推荐答复结构：1）认可家长时间宝贵；2）说明初审和教务复核是为了核准孩子年级与薄弱点、匹配最合适的主讲老师，避免无效试听；3）承诺今天 18:00 前反馈初审老师人选，明早 10:00 前同步最终排课确认。",
+    "locator": "实战案例 · CASE-2026-03",
+    "version": "v1",
+    "visibility": "public",
+    "scope": {"campus": {"kind": "all"}, "format": "any"}
+  },
+  {
+    "citation_id": "mock-case-promo-conflict-a",
+    "kind": "case",
+    "title": "历史特批案例 A：周年庆大促期间老带新特批赠 2 课时",
+    "text": "仅适用于 2025 年周年庆当周活动窗口，且须主管书面特批，不代表日常常态优惠政策。",
+    "locator": "历史案例 · PROMO-2025-11",
+    "version": "v1",
+    "visibility": "public",
+    "scope": {"campus": {"kind": "all"}, "format": "any"}
+  },
+  {
+    "citation_id": "mock-case-promo-conflict-b",
+    "kind": "case",
+    "title": "历史驳回案例 B：常规月度顾问自行口头答应赠课被驳回",
+    "text": "非官方活动期所有额外赠课与价格减免申请均被驳回，严禁顾问绕过书面审批先答应家长。",
+    "locator": "历史案例 · PROMO-2026-01",
+    "version": "v1",
+    "visibility": "public",
+    "scope": {"campus": {"kind": "all"}, "format": "any"}
+  },
+  {
+    "citation_id": "mock-judgment-private-002",
+    "kind": "judgment",
+    "title": "领导内部原则：未落盘正式活动制度的优惠/赠课一律不得先承诺",
+    "text": "任何涉及赠课、折扣、减免的外承诺必须有当期正式书面活动文件或领导本人书面确认，历史上个案特批不可当成常态依据。",
+    "locator": "领导外脑 · SELF-MOCK-02（私密）",
+    "version": "v1",
+    "visibility": "private",
+    "scope": {"campus": {"kind": "all"}, "format": "any"}
+  }
+]

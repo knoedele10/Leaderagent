@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import test from 'node:test'
 import type { CitationDetail, ModelCatalogResponse, TracePhase } from '@leader/shared'
 import { createAgentRuntime, type ModelGateway } from '../src/agent/index.js'
+import { MAX_CLARIFY_ROUNDS } from '../src/agent/ask-pipeline.js'
 import {
   LOCAL_FALLBACK_MODEL_ID,
   createModelGateway,
@@ -24,7 +25,8 @@ function createFakeLocalGateway(): ModelGateway {
   }
 }
 
-test('ChatAgent T07: missing campus/format triggers clarifications once and merges conditions across turns (max 2 rounds)', async () => {
+test('ChatAgent T07: missing campus/format triggers clarifications up to 5 rounds and merges conditions across turns', async () => {
+  assert.equal(MAX_CLARIFY_ROUNDS, 5)
   const agent = createAgentRuntime({
     knowledge: createMockKnowledgePort(),
     gateway: createFakeLocalGateway(),
@@ -56,6 +58,31 @@ test('ChatAgent T07: missing campus/format triggers clarifications once and merg
   assert.equal(turn1.answer.kind, 'needs_more_info')
   assert.deepEqual(turn1.answer.citations, [])
 
+  // Rounds 3 & 5 (previousClarifyRounds = 2 / 4) still continue clarifying before hitting the 5-round limit
+  const turnRound3 = await agent.run({
+    mode: 'ask',
+    viewer: { userId: 'u-emp', role: 'employee' },
+    prompt: '还是试听课预约怎么弄',
+    previousConditions: turn1.nextConditions,
+    previousClarifyRounds: 2,
+    onTrace: () => {},
+    onDelta: () => {},
+  })
+  assert.equal(turnRound3.nextClarifyRounds, 3)
+  assert.ok((turnRound3.answer.clarifications?.length ?? 0) >= 2)
+
+  const turnRound5 = await agent.run({
+    mode: 'ask',
+    viewer: { userId: 'u-emp', role: 'employee' },
+    prompt: '试听课预约怎么走流程？',
+    previousConditions: turnRound3.nextConditions,
+    previousClarifyRounds: 4,
+    onTrace: () => {},
+    onDelta: () => {},
+  })
+  assert.equal(turnRound5.nextClarifyRounds, 5)
+  assert.ok((turnRound5.answer.clarifications?.length ?? 0) >= 2)
+
   // Turn 2: supplements campus/format -> merges condition and gives specific rule without more clarifications
   const turn2 = await agent.run({
     mode: 'ask',
@@ -73,17 +100,18 @@ test('ChatAgent T07: missing campus/format triggers clarifications once and merg
   assert.ok(turn2.answer.citations.some((c) => c.citationId === 'mock-policy-trial-sh-offline'))
   assert.equal(turn2.answer.confidence, 'high')
 
-  // Hard cap: when already clarified 2 rounds without providing missing condition, stop asking clarifications
+  // Hard cap: when already clarified 5 rounds without providing missing condition, stop asking clarifications
   const turnCapped = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
     prompt: '还是试听课预约怎么弄',
     previousConditions: {},
-    previousClarifyRounds: 2,
+    previousClarifyRounds: 5,
     onTrace: () => {},
     onDelta: () => {},
   })
 
+  assert.equal(turnCapped.nextClarifyRounds, 0)
   assert.equal(turnCapped.answer.clarifications, undefined)
   assert.equal(turnCapped.answer.confidence, 'low')
   assert.equal(turnCapped.answer.pendingLeaderConfirm, true)
@@ -418,7 +446,63 @@ test('ChatAgent enters clarification loop on vague or low-confidence out-of-KB q
   assert.equal(r2.answer.clarifications, undefined)
   assert.ok(r2.answer.citations.some((c) => c.citationId === 'mock-case-parent-reply'))
 
-  // 3. Out-of-KB question returns empty citations (no fake fallback) and enters clarification up to 2 rounds
+  // 3. Multi-round (>2) progressive clarification preserves intermediate turns until final condition lands
+  const m1 = await agent.run({
+    mode: 'ask',
+    viewer: { userId: 'u-emp', role: 'employee' },
+    prompt: '试听课预约和改期怎么办理？',
+    previousConditions: {},
+    previousClarifyRounds: 0,
+    onTrace: () => {},
+    onDelta: () => {},
+  })
+  assert.equal(m1.nextClarifyRounds, 1)
+  assert.ok((m1.answer.clarifications?.length ?? 0) >= 2)
+
+  const m2 = await agent.run({
+    mode: 'ask',
+    viewer: { userId: 'u-emp', role: 'employee' },
+    prompt: '我想先确认下是归顾问还是教务审核',
+    previousConditions: m1.nextConditions,
+    previousClarifyRounds: m1.nextClarifyRounds,
+    onTrace: () => {},
+    onDelta: () => {},
+  })
+  assert.equal(m2.nextClarifyRounds, 2)
+  assert.match(m2.nextConditions.pendingQuestion ?? '', /试听课预约和改期怎么办理/)
+  assert.match(m2.nextConditions.pendingQuestion ?? '', /顾问还是教务审核/)
+
+  const m3 = await agent.run({
+    mode: 'ask',
+    viewer: { userId: 'u-emp', role: 'employee' },
+    prompt: '在上海徐汇校区',
+    previousConditions: m2.nextConditions,
+    previousClarifyRounds: m2.nextClarifyRounds,
+    onTrace: () => {},
+    onDelta: () => {},
+  })
+  assert.equal(m3.nextClarifyRounds, 3)
+  assert.equal(m3.nextConditions.campus, '上海徐汇校区')
+  assert.ok((m3.answer.clarifications?.length ?? 0) >= 2)
+
+  const m4 = await agent.run({
+    mode: 'ask',
+    viewer: { userId: 'u-emp', role: 'employee' },
+    prompt: '到店线下试听',
+    previousConditions: m3.nextConditions,
+    previousClarifyRounds: m3.nextClarifyRounds,
+    onTrace: () => {},
+    onDelta: () => {},
+  })
+  assert.equal(m4.nextClarifyRounds, 0)
+  assert.equal(m4.nextConditions.pendingQuestion, undefined)
+  assert.equal(m4.nextConditions.campus, '上海徐汇校区')
+  assert.equal(m4.nextConditions.format, 'offline')
+  assert.equal(m4.answer.clarifications, undefined)
+  assert.ok(m4.answer.citations.some((c) => c.citationId === 'mock-policy-trial-sh-offline'))
+  assert.equal(m4.answer.confidence, 'high')
+
+  // 4. Out-of-KB question returns empty citations (no fake fallback) and enters clarification up to 5 rounds
   const out1 = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
@@ -438,10 +522,11 @@ test('ChatAgent enters clarification loop on vague or low-confidence out-of-KB q
     viewer: { userId: 'u-emp', role: 'employee' },
     prompt: '就是普通班型也想按天折算',
     previousConditions: out1.nextConditions,
-    previousClarifyRounds: 2,
+    previousClarifyRounds: 5,
     onTrace: () => {},
     onDelta: () => {},
   })
+  assert.equal(outCapped.nextClarifyRounds, 0)
   assert.equal(outCapped.answer.clarifications, undefined)
   assert.equal(outCapped.answer.confidence, 'low')
   assert.equal(outCapped.answer.pendingLeaderConfirm, true)

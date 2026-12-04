@@ -53,6 +53,24 @@ test('knowledge routing distinguishes procedure, facts, wording, and realtime st
   assert.equal(analyzeTurn({ prompt: '这周六还能塞一个孩子进去吗？' }).realtimeKind, 'schedule_slots')
 })
 
+test('social turns answer by intent without retrieval or disturbing a pending task', async () => {
+  const run = setup(async () => assert.fail('social turns must not retrieve'))
+  const prior: AgentRunResult = { ...await run('在吗'), nextConditions: {
+    scenario: 'trial', pendingQuestion: '试听预约怎么走流程？', activeQuestion: '试听预约怎么走流程？',
+  }, nextClarifyRounds: 3 }
+  const outputs = new Set<string>()
+  for (const [prompt, reply] of [['早上好', /早上好/], ['谢谢！', /不客气/], ['收到。', /好/], ['在吗？', /在/]] as const) {
+    const got = await run(prompt, prior)
+    assert.equal(got.answer.kind, 'conversation')
+    assert.match(got.finalText, reply)
+    assert.deepEqual(got.answer.citations, [])
+    assert.deepEqual(got.nextConditions, prior.nextConditions)
+    assert.equal(got.nextClarifyRounds, 3)
+    outputs.add(got.finalText)
+  }
+  assert.equal(outputs.size, 4)
+})
+
 test('context follows an actual follow-up and clears when the user changes topics', async () => {
   const requests: KnowledgeRetrieveInput[] = []
   const run = setup(async (request) => {

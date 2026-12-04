@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { createWorkbenchApp, openConfiguredKnowledge } from '../backend/dist/index.js'
+import { createWorkbenchApp } from '../backend/dist/index.js'
 
 const html = await readFile(new URL('./index.html', import.meta.url))
 await readFile(new URL('./dist/main.js', import.meta.url))
@@ -20,17 +20,11 @@ for (const weight of [400, 500, 600, 700]) {
   })
 }
 
-const configuredKnowledge = openConfiguredKnowledge()
-let app
-try {
-  app = createWorkbenchApp({
-    seedDefaultUsers: false,
-    ...(configuredKnowledge ? { knowledge: configuredKnowledge.knowledge } : {}),
-  })
-} catch (error) {
-  configuredKnowledge?.close()
-  throw error
-}
+const configuredMode = process.env.KNOWLEDGE_MODE ?? process.env.WORKBENCH_KNOWLEDGE_MODE
+const app = createWorkbenchApp({
+  seedDefaultUsers: false,
+  knowledgeMode: configuredMode === 'service' ? 'service' : 'mock',
+})
 const pagePaths = new Set(['/', '/login', '/chat'])
 
 async function sendAsset(req, res, path) {
@@ -90,25 +84,17 @@ try {
     server.listen(Number(process.env.PORT ?? 3001), host, resolve)
   })
 } catch (error) {
-  await closeApp()
+  await app.close()
   throw error
 }
 console.log(`Leaderagent workbench listening at http://${host}:${server.address().port}`)
 
 let closing = false
-async function closeApp() {
-  try {
-    await app.close()
-  } finally {
-    configuredKnowledge?.close()
-  }
-}
-
 async function shutdown() {
   if (closing) return
   closing = true
   server.close()
-  await closeApp()
+  await app.close()
 }
 process.on('SIGINT', () => { void shutdown() })
 process.on('SIGTERM', () => { void shutdown() })

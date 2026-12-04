@@ -1,18 +1,17 @@
-import { startWorkbenchServer, type RunningWorkbenchServer } from './app.js'
-import { openConfiguredKnowledge } from './knowledge-adapter/configured-knowledge.js'
+import { startWorkbenchServer } from './app.js'
 
-const configuredKnowledge = openConfiguredKnowledge()
-let running: RunningWorkbenchServer
-try {
-  running = await startWorkbenchServer(configuredKnowledge ? {
-    knowledge: configuredKnowledge.knowledge,
-    seedDefaultUsers: false,
-  } : {})
-} catch (error) {
-  configuredKnowledge?.close()
-  throw error
-}
-console.log(`@leader/backend listening at ${running.baseUrl} (knowledge: ${configuredKnowledge ? 'service' : 'mock'})`)
+const host = process.env.HOST?.trim() || '127.0.0.1'
+const configuredMode = process.env.KNOWLEDGE_MODE ?? process.env.WORKBENCH_KNOWLEDGE_MODE
+const knowledgeMode = configuredMode === 'service' || configuredMode === 'mock' ? configuredMode : undefined
+const localHost = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+const demoAccounts = process.env.WORKBENCH_SEED_DEFAULT_USERS === 'true'
+  && process.env.NODE_ENV !== 'production' && localHost
+
+// Use app-owned live KnowledgeService so readiness, formal imports and Python synchronization share one adapter.
+const running = await startWorkbenchServer({
+  host, ...(knowledgeMode ? { knowledgeMode } : {}), seedDefaultUsers: demoAccounts,
+})
+console.log(`@leader/backend listening at ${running.baseUrl} (demo accounts: ${demoAccounts ? 'enabled' : 'off'})`)
 
 let closing = false
 const handleSignal = async () => {
@@ -23,8 +22,6 @@ const handleSignal = async () => {
   } catch (error) {
     console.error(error)
     process.exitCode = 1
-  } finally {
-    configuredKnowledge?.close()
   }
 }
 

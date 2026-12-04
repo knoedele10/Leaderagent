@@ -1,8 +1,5 @@
 export function stripThinkingBlocks(raw: string): string {
-  // 去掉完整的 <think>...</think> 块，以及在流末尾截断时开头未闭合的 <think>... 段
-  let cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '')
-  cleaned = cleaned.replace(/^[\s]*<think>[\s\S]*?(?=\{)/i, '')
-  return cleaned.trim()
+  return raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/i, '').trim()
 }
 
 export function extractJsonObject<T>(rawContent: string): T | null {

@@ -12,7 +12,15 @@ const materialsPath = '/api/admin/materials', usersPath = '/api/admin/users';
 const statusLabels = { queued: '排队中', processing: '处理中', ready: '已处理', failed: '失败' };
 const qLabels = { pending: '待分析', uploading: '入库中', ready: '已入库', failed: '失败' };
 const maxSize = 1024 * 1024;
-const checkFile = file => { if (!file?.size) throw new Error('请选择非空文件。'); if (file.size > maxSize) throw new Error('文件不能超过 1 MiB。'); };
+const checkFile = file => {
+  if (!file?.size) throw new Error('请选择非空文件。');
+  if (!/\.(md|markdown|txt|json)$/i.test(file.name)) throw new Error('只支持 .md、.markdown、.txt 或 .json 文本文件。');
+  if (file.size > maxSize) throw new Error('文件不能超过 1 MiB。');
+};
+function checkText(text) {
+  if (text.includes('\u0000') || new TextEncoder().encode(text).length > maxSize) throw new Error('需要不超过 1 MiB 的 UTF-8 文本。');
+  return text;
+}
 
 async function readEntryFiles(entry, out) {
   if (entry.isFile) { await new Promise(r => entry.file(f => { out.push(f); r(); }, r)); return; }
@@ -27,7 +35,12 @@ async function readEntryFiles(entry, out) {
 
 export function adminSection({ api, signal, user, dialogs }) {
   const wrap = node('div', null, 'stack');
-  const cards = cardsSection({ api, signal, dialogs });
+  let busy = false;
+  const cards = cardsSection({ api, signal, dialogs, withRebuild: async work => {
+    if (busy || signal.aborted) return;
+    setDistillBusy(true);
+    try { await work(); } finally { setDistillBusy(false); }
+  } });
   const settings = settingsSection({ api, signal });
   const grid = node('div', null, 'panel-grid');
   const materials = node('section', null, 'stack'), accounts = node('section', null, 'stack');
@@ -35,7 +48,6 @@ export function adminSection({ api, signal, user, dialogs }) {
   const s1 = badge('Step 1/3 · 自动分类入库'), s2 = badge('Step 2/3 · 7 类认知卡蒸馏'), s3 = badge('Step 3/3 · bge-m3 向量编译');
   const stepsBar = actionbar(s1, s2, s3);
   const report = node('p', '', 'muted');
-  let busy = false;
 
   const drop = node('div', null, 'dropzone'); drop.tabIndex = 0;
   drop.append(node('strong', '拖拽文件或文件夹到这里，或点击选择'), node('p', '支持 .md / .markdown / .txt / .json，默认自动判别分类并一键入库蒸馏。', 'muted'));
@@ -49,6 +61,9 @@ export function adminSection({ api, signal, user, dialogs }) {
   grid.append(materials, accounts);
   wrap.append(settings.wrap, cards.wrap, grid);
 
+  function setDistillBusy(value) {
+    busy = value; runBtn.disabled = value; clearBtn.disabled = value; cards.setRebuildBusy(value);
+  }
   function setStep(el, text, tone) { el.textContent = text; if (tone) el.dataset.tone = tone; else delete el.dataset.tone; }
   function renderQueue() {
     queueBox.replaceChildren();
@@ -57,6 +72,7 @@ export function adminSection({ api, signal, user, dialogs }) {
       const tone = itemObj.status === 'ready' ? 'good' : itemObj.status === 'failed' ? 'danger' : 'caution';
       const row = item(itemObj.name, actionbar(badge(qLabels[itemObj.status] || itemObj.status, tone)));
       if (itemObj.note) row.append(node('small', itemObj.note, 'muted'));
+      if (itemObj.warning) row.append(node('p', itemObj.warning, 'muted'));
       if (itemObj.error) row.append(node('p', itemObj.error, 'error'));
       const sel = document.createElement('select');
       for (const [val, lbl] of routeOptions) { const o = node('option', lbl); o.value = val; sel.append(o); }
@@ -73,9 +89,9 @@ export function adminSection({ api, signal, user, dialogs }) {
     for (const file of [...(files || [])]) {
       const key = file.name + ':' + file.size + ':' + file.lastModified;
       if (queue.some(x => x.key === key && x.status !== 'failed')) continue;
-      const tooBig = file.size > maxSize;
-      queue.push({ key, file, name: file.name, routeKind: 'auto', status: tooBig ? 'failed' : 'pending',
-        error: tooBig ? '单文件不能超过 1 MiB。' : '', note: '' });
+      let error = '';
+      try { checkFile(file); } catch (issue) { error = issue.message; }
+      queue.push({ key, file, name: file.name, routeKind: 'auto', status: error ? 'failed' : 'pending', error, note: '' });
     }
     renderQueue();
   }
@@ -91,17 +107,19 @@ export function adminSection({ api, signal, user, dialogs }) {
     }
     const pending = queue.filter(x => x.status === 'pending');
     if (!pending.length) return notice('请先拖入文件或粘贴语料，再点击一键分析并入库。', true);
-    busy = true; runBtn.disabled = true; report.textContent = '';
-    let done = 0, sawKb = false;
+    setDistillBusy(true); report.textContent = '';
+    let done = 0, okCount = 0, sawKb = false, phase = 'upload';
     try {
       setStep(s1, 'Step 1/3 · 解析入库 (0/' + pending.length + ')', 'caution');
       setStep(s2, 'Step 2/3 · 等待蒸馏'); setStep(s3, 'Step 3/3 · 等待向量');
       for (const itemObj of pending) {
         itemObj.status = 'uploading'; itemObj.error = ''; renderQueue();
         try {
-          const text = itemObj.content ?? await itemObj.file.text();
+          const text = checkText(itemObj.content ?? new TextDecoder('utf-8', { fatal: true }).decode(await itemObj.file.arrayBuffer()));
           const out = await api(materialsPath, { body: { name: itemObj.name, kind: itemObj.routeKind, content: text, deferSync: true } });
-          itemObj.status = out.status === 'failed' ? 'failed' : 'ready';
+          if (out.status !== 'ready') throw new Error(out.error || '该素材未入库。');
+          itemObj.status = 'ready'; okCount++;
+          itemObj.warning = out.error || '';
           if (out.channel === 'knowledge_sqlite') {
             sawKb = true;
             itemObj.note = out.resolvedRoute === 'kb_rules' ? '条款规则 · ' + (out.staged || 0) + ' 条'
@@ -110,18 +128,32 @@ export function adminSection({ api, signal, user, dialogs }) {
         } catch (err) { itemObj.status = 'failed'; itemObj.error = err.message; }
         done++; setStep(s1, 'Step 1/3 · 解析入库 (' + done + '/' + pending.length + ')', 'caution'); renderQueue();
       }
-      setStep(s1, 'Step 1/3 · 入库完成', 'good');
+      if (!okCount) {
+        setStep(s1, 'Step 1/3 · 无素材入库', 'danger');
+        report.textContent = '全部素材入库失败，未启动蒸馏与向量编译。';
+        await loadMaterials(); return;
+      }
+      setStep(s1, 'Step 1/3 · 入库 ' + okCount + '/' + pending.length, okCount === pending.length ? 'good' : 'caution');
+      phase = 'rebuild';
       setStep(s2, 'Step 2/3 · 蒸馏 7 类卡…', 'caution'); setStep(s3, 'Step 3/3 · 生成 bge-m3 向量…', 'caution');
       const rebuilt = await api('/api/admin/brain/rebuild', { body: { mode: 'auto', sawKb } });
       if (signal.aborted) return;
       const sum = rebuilt.summary || {}, vecs = rebuilt.vectors?.count || 0;
       setStep(s2, 'Step 2/3 · 蒸馏 ' + (sum.cardCount || 0) + ' 卡 / ' + (sum.edgeCount || 0) + ' 边', 'good');
       setStep(s3, 'Step 3/3 · 向量 ' + vecs + ' 条', vecs > 0 ? 'good' : 'caution');
-      report.textContent = '全链路完成：公开卡 ' + (sum.cardCount || 0) + ' 张 · 向量 ' + vecs + ' 条，可直接到问答页验证。';
-      cards.applyData(rebuilt); await loadMaterials(); notice('语料已自动入库并完成认知蒸馏！');
+      report.textContent = (okCount === pending.length ? '全链路完成' : '部分素材入库成功')
+        + '：公开卡 ' + (sum.cardCount || 0) + ' 张 · 向量 ' + vecs + ' 条。';
+      phase = 'refresh';
+      cards.applyData(rebuilt); await loadMaterials(); notice(report.textContent);
     } catch (err) {
-      if (!signal.aborted) { setStep(s1, 'Step 1/3 · 中断', 'danger'); notice(err.message, true); }
-    } finally { busy = false; runBtn.disabled = false; renderQueue(); }
+      if (!signal.aborted) {
+        if (phase === 'upload') setStep(s1, 'Step 1/3 · 入库中断', 'danger');
+        if (phase === 'rebuild') {
+          setStep(s2, 'Step 2/3 · 蒸馏失败', 'danger'); setStep(s3, 'Step 3/3 · 未完成');
+        }
+        notice(err.message, true);
+      }
+    } finally { setDistillBusy(false); renderQueue(); }
   }
 
   drop.addEventListener('click', () => picker.click(), { signal });

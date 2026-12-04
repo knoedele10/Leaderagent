@@ -1,9 +1,11 @@
+import { LOCAL_FALLBACK_MODEL_ID } from '../agent/index.js'
+import { setRetryModel } from '../store/message-request.js'
 import { decodeSegment, projectRunSnapshotForViewer, sendApiError, sendJson, writeSseEvent } from './http-base.js'
 import type { RouteContext } from './route-context.js'
 
 const SSE_HEARTBEAT_MS = 15_000
 export async function runRoutes(context: RouteContext) {
-  const { method, pathname, req, res, store, auth, runService, requireAuthenticatedUser, openSseResponses } = context
+  const { method, pathname, req, res, store, auth, runService, gateway, requireAuthenticatedUser, openSseResponses } = context
     // 5. Runs & SSE
   const runMatch = pathname.match(/^\/api\/runs\/([^/]+)$/)
   if (method === 'GET' && runMatch?.[1]) {
@@ -25,6 +27,17 @@ export async function runRoutes(context: RouteContext) {
     if (!user) return
     const runId = decodeSegment(runRetryMatch[1])
 
+    const prior = store.getRunForUser(runId, user.id)
+    let modelId = prior?.modelId
+    if (prior?.status === 'failed' && modelId && modelId !== LOCAL_FALLBACK_MODEL_ID) {
+      try {
+        const { models, defaultModelId } = await gateway.getCatalog()
+        if (!models.some(model => model.id === modelId)) {
+          modelId = models.some(model => model.id === defaultModelId) || defaultModelId === LOCAL_FALLBACK_MODEL_ID
+            ? defaultModelId : undefined
+        }
+      } catch { modelId = undefined }
+    }
     const retried = store.beginRetryRun({ runId, userId: user.id })
     if (retried.kind === 'not_found') {
       sendApiError(res, 404, 'NOT_FOUND', '运行记录不存在或无权访问。')
@@ -39,12 +52,13 @@ export async function runRoutes(context: RouteContext) {
       return
     }
 
+    if (modelId !== retried.modelId) setRetryModel(store.db, retried.runId, modelId)
     runService.startRun({
       runId: retried.runId,
       conversationId: retried.conversationId,
       viewer: { userId: user.id, role: user.role },
       prompt: retried.prompt,
-      ...(retried.modelId ? { modelId: retried.modelId } : {}),
+      ...(modelId ? { modelId } : {}),
     })
 
     sendJson(res, 202, { turnId: retried.turnId, runId: retried.runId })

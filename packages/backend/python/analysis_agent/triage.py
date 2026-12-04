@@ -75,6 +75,7 @@ def _to_card(
         card_type={"policy": "policy_rule", "case": "case_summary", "judgment": "judgment"}[kind],
         title=title[:96], statement=_sentence(replace(segment, text=text))[:1500], cue=title[:96],
         response=text[:6000], conditions=conditions, exclusions=exclusions, decisive_conditions=final_decisive,
+        boundary_note=segment.conditions_note if segment.route == 'correction' else '',
         tags=CardTags(
             category="决策原则", visibility=segment.visibility, question_types=detect_question_types(kind, combined),
             topics=detect_topics(combined), scenes=detect_scenes(combined), risks=detect_risks(combined),
@@ -101,6 +102,8 @@ def _evidence(segment: Segment, material: Material, now: str) -> dict:
     return {
         "source_id": segment.source_id, "material_sha256": material.digest, "kind": material.kind,
         "leader_id": segment.leader_id, "excerpt": segment.text[:600], "received_at": now,
+        **({"rationale": segment.rationale} if segment.rationale else {}),
+        **({"conditions_note": segment.conditions_note} if segment.conditions_note else {}),
     }
 
 

@@ -5,6 +5,7 @@ const phaseNames = { understanding: '理解', retrieving: '检索', gating: '核
 const modeNames = { direct: '直接命中', analogical: '向量举一反三', none: '无直接卡片' };
 const purposeNames = { policy: '正式制度', fact: '事实说明', case: '实战案例', mixed: '混合检索' };
 const exclNames = { scope: '范围不符', condition: '条件不符', missing: '缺条件' };
+const fallbackNames = { timeout: '云端超时', http_error: '云端接口报错', network_error: '云端不可用', gate_rejected: '改写未通过校验' };
 const condLine = c => Object.entries(c || {}).map(([k, v]) => k + '=' + v).join(' · ');
 
 function explainView(data) {
@@ -26,7 +27,7 @@ function explainView(data) {
     const s = c.match_score || {};
     const score = 'total=' + (s.total ?? 0).toFixed(2)
       + (s.cosine != null ? ' · cos=' + Number(s.cosine).toFixed(3) : '')
-      + ' · lit=' + (s.literal ?? 0) + ' · arch=' + (s.archetype ?? 0) + ' · hop=' + (s.hop ?? 0);
+      + ' · lit=' + Number((s.literal ?? 0).toFixed(2)) + ' · arch=' + Number((s.archetype ?? 0).toFixed(2)) + ' · hop=' + (s.hop ?? 0);
     const card = node('div', null, 'trace-card');
     card.append(actionbar(badge(c.card_type), node('strong', c.id + ' · ' + c.title), node('small', score, 'code')),
       node('p', c.statement, 'muted'));
@@ -55,8 +56,10 @@ export function attachTurnTrace(container, snapshot, ctx) {
     phaseRow.append(badge((phaseNames[step.phase] || step.phase) + ' #' + step.stepIndex, 'good'));
   }
   if (answer.kind) phaseRow.append(badge('分流：' + answer.kind));
-  if (snapshot.modelId) phaseRow.append(badge('模型：' + snapshot.modelId));
+  if (snapshot.modelId) phaseRow.append(badge('所选模型：' + snapshot.modelId));
   body.append(phaseRow);
+  const fallback = (snapshot.trace || []).find(s => s.phase === 'composing')?.knowledge?.modelFallbackReason;
+  if (Object.hasOwn(fallbackNames, fallback)) body.append(badge('已回退本地：' + fallbackNames[fallback], 'caution'));
 
   if (gating) {
     const meta = actionbar(
@@ -81,6 +84,9 @@ export function attachTurnTrace(container, snapshot, ctx) {
     body.append(actionbar(...answer.riskFlags.map(r => badge('风险：' + r, 'danger'))));
   }
 
+  if (!gating || answer.kind === 'conversation' || snapshot.status !== 'completed') {
+    details.append(body); container.append(details); return;
+  }
   const explainBox = node('div', null, 'stack');
   const explainBtn = button('查看本轮召回认知卡与向量得分', async () => {
     explainBtn.disabled = true;

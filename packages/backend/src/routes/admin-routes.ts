@@ -8,7 +8,7 @@ import type { KnowledgeSyncOutcome, LiveKnowledgeRuntime } from '../knowledge-ad
 import type { WorkbenchStore } from '../store/index.js'
 import type { StoredMaterial, OpsStore } from '../store/ops-store.js'
 import { createAdminBrainRoutes } from './admin-brain.js'
-import { ingestSmartMaterial, SMART_KINDS } from './admin-distill.js'
+import { finishKnowledgeMaterial, ingestSmartMaterial, SMART_KINDS } from './admin-distill.js'
 import { createAdminSettingsRoutes } from './admin-settings.js'
 import { boundedText, conflict, invalid, missing, offline, readMaterial, readOpsJson, segment, sendOps } from './ops-http.js'
 
@@ -16,12 +16,14 @@ const mapping = { policy: 'document', meeting: 'interview', chat_log: 'chat_log'
 function materialText(payload: Record<string, unknown>): string {
   if (payload.leaderId !== undefined || payload.leader_id !== undefined) return invalid('管理员不能代填领导身份。')
   const value = Array.isArray(payload.entries) ? JSON.stringify({ entries: payload.entries }) : payload.content
-  if (typeof value !== 'string' || !value.trim() || Buffer.byteLength(value, 'utf8') > MAX_MATERIAL_BYTES) {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\u0000')
+    || (Array.isArray(payload.entries) && value.includes('\\u0000')) || Buffer.byteLength(value, 'utf8') > MAX_MATERIAL_BYTES) {
     return invalid('请上传有效的原始素材（最大 1 MiB）。')
   }
   return value
 }
-const publicMaterial = ({ sourceId: _internal, error, ...item }: StoredMaterial) => ({ ...item, ...(error ? { error } : {}) })
+const publicMaterial = ({ sourceId: _internal, processingRoute: _route, error, ...item }: StoredMaterial) => ({ ...item, ...(error ? { error } : {}) })
+const allowedExtension = /\.(md|markdown|txt|json)$/i
 
 export function createAdminRoutes({
   store, ops, brain, liveKnowledge, syncKnowledge, modelSettings,
@@ -35,6 +37,11 @@ export function createAdminRoutes({
   async function process(record: StoredMaterial, text?: string) {
     if (!ops.claimMaterial(record.id)) return conflict('素材正在处理或已处理。')
     try {
+      if (record.processingRoute === 'knowledge_sqlite' || /^已写入(?:正式知识库|知识库|条款规则).*同步失败/u.test(record.error ?? '')) {
+        if (!syncKnowledge) return offline()
+        await finishKnowledgeMaterial(ops, record.id, record.id, syncKnowledge)
+        return publicMaterial(ops.material(record.id)!)
+      }
       const receipt = await brain.receipt({ requestId: record.id })
       if (!receipt.ok) return offline()
       let result = receipt.value.ingest
@@ -42,7 +49,7 @@ export function createAdminRoutes({
         if (!(await brain.compile()).ok) return offline()
       } else {
         if (!text) return invalid('未找到已入账记录，请重新上传原始素材。')
-        const kind: BrainMaterialKind = mapping[record.kind]
+        const kind: BrainMaterialKind = record.processingRoute ?? mapping[record.kind]
         const submitted = await brain.ingest({ text, kind, sourceId: record.sourceId, requestId: record.id })
         if (!submitted.ok) {
           ops.finishMaterial(record.id, null, '素材处理失败，请核对格式或重试。')
@@ -98,7 +105,7 @@ export function createAdminRoutes({
       const body = await readMaterial(req)
       const text = materialText(body)
       const name = boundedText(body.name, 128, true).split(/[/\\]/).at(-1)!
-      if (!name || /[\u0000-\u001f]/.test(name)) return invalid('素材名称无效。')
+      if (!name || /[\u0000-\u001f]/.test(name) || !allowedExtension.test(name)) return invalid('只支持 .md、.markdown、.txt 或 .json 文本素材。')
       const kind = body.kind
       const sourceId = boundedText(body.sourceId, 100)
       if (sourceId && !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(sourceId)) return invalid('来源 ID 不是有效标识。')
@@ -114,20 +121,16 @@ export function createAdminRoutes({
         && liveKnowledge.hasKnowledgeFrontmatter(text)) {
         let imported
         try {
-          imported = liveKnowledge.tryImportMarkdown(text)
+          imported = await liveKnowledge.tryImportMarkdown(text)
         } catch (error) {
           return invalid(error instanceof Error ? error.message : '知识库文档头格式无效。')
         }
         if (imported) {
           const id = `mat_${randomUUID()}`
-          ops.addMaterial({ id, kind, name, sourceId: sourceId || `${imported.documentId}@${imported.version}`, actor: actor.id })
+          const ref = `${imported.documentId}@${imported.version}`
+          ops.addMaterial({ id, kind, name, sourceId: sourceId || ref, actor: actor.id, processingRoute: 'knowledge_sqlite' })
           ops.claimMaterial(id)
-          const outcome = body.deferSync === true || !syncKnowledge ? 'unchanged' : await syncKnowledge()
-          if (outcome === 'failed') {
-            ops.finishMaterial(id, null, '已写入正式知识库，但分析大脑同步失败，请稍后重试。')
-          } else {
-            ops.finishMaterial(id, { card_ids: [`${imported.documentId}@${imported.version}`], whisper_ids: [] })
-          }
+          await finishKnowledgeMaterial(ops, id, ref, body.deferSync === true ? undefined : syncKnowledge)
           return sendOps(res, 201, publicMaterial(ops.material(id)!))
         }
       }
@@ -148,6 +151,9 @@ export function createAdminRoutes({
         if (!brain.enabled) return offline()
         if (record.status === 'ready') return sendOps(res, 200, publicMaterial(record))
         const body = await readMaterial(req)
+        if (body.name !== undefined && (typeof body.name !== 'string' || !allowedExtension.test(body.name))) {
+          return invalid('重传文件必须是 .md、.markdown、.txt 或 .json。')
+        }
         const text = Object.keys(body).length ? materialText(body) : undefined
         return sendOps(res, 200, await process(record, text))
       }

@@ -8,6 +8,9 @@ import type { KnowledgePort } from './port.js'
 import { createKnowledgeServicePort } from './service-bridge.js'
 import { loadPilotManifest } from './pilot-readiness.js'
 import { createCitationAuthority } from './citation-authority.js'
+import { createAdminKnowledgeWrites } from './admin-knowledge-writes.js'
+import { createKnowledgeWriteTransaction } from './knowledge-write-transaction.js'
+import { kbSyncCheckpoint } from './kb-sync-checkpoint.js'
 
 const workspaceRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 
@@ -28,7 +31,9 @@ export interface LiveKnowledgeRuntime {
   port: KnowledgePort
   fingerprint: () => string
   hasKnowledgeFrontmatter: (markdown: string) => boolean
-  tryImportMarkdown: (markdown: string) => LiveKnowledgeImportResult | null
+  stageAdminRules: (rules: unknown) => Promise<{ staged: number }>
+  importAdminMarkdown: (markdown: string) => Promise<LiveKnowledgeImportResult>
+  tryImportMarkdown: (markdown: string) => Promise<LiveKnowledgeImportResult | null>
   close: () => void
 }
 
@@ -45,8 +50,10 @@ function detectKnowledgeFrontmatter(raw: string): boolean {
 export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
   const dbPath = rawDbPath === ':memory:' ? ':memory:' : resolve(workspaceRoot, rawDbPath)
   const db = openDatabase(dbPath)
-  const service = new KnowledgeService(db)
-  const store = new KnowledgeStore(db)
+  const { adapter, write } = createKnowledgeWriteTransaction(db)
+  const service = new KnowledgeService(adapter)
+  const store = new KnowledgeStore(adapter)
+  const adminWrites = createAdminKnowledgeWrites(dbPath, db, store, service, write)
   const pilot = loadPilotManifest(process.env.KNOWLEDGE_PILOT_MANIFEST)
   const port: KnowledgePort = {
     ...createKnowledgeServicePort(service, { includeAllReviewedOnNonPolicy: true, pilot }),
@@ -88,18 +95,20 @@ export function openLiveKnowledge(rawDbPath: string): LiveKnowledgeRuntime {
     service,
     store,
     port,
+    ...adminWrites,
     fingerprint() {
       if (closed) return ''
-      const docs = docsStmt.all()
-      const mems = memsStmt.all()
-      const rules = rulesStmt.all()
-      const sources = sourcesStmt.all()
-      return createHash('sha256').update(JSON.stringify({ docs, mems, rules, sources })).digest('hex')
+      db.exec('BEGIN')
+      try {
+        const docs = docsStmt.all(), mems = memsStmt.all(), rules = rulesStmt.all(), sources = sourcesStmt.all()
+        if (!(docs.length || mems.length || rules.length || sources.length)) return ''
+        return createHash('sha256').update(JSON.stringify({ docs, mems, rules, sources })).digest('hex')
+      } finally { db.exec('ROLLBACK') }
     },
     hasKnowledgeFrontmatter: detectKnowledgeFrontmatter,
-    tryImportMarkdown(markdown: string) {
+    async tryImportMarkdown(markdown: string) {
       if (!detectKnowledgeFrontmatter(markdown)) return null
-      return store.importMarkdown(markdown)
+      return adminWrites.importAdminMarkdown(markdown)
     },
     close() {
       if (closed) return
@@ -116,23 +125,33 @@ export function attachBrainKnowledgeSync(
   if (!brain.enabled || !brain.build || live.dbPath === ':memory:') {
     return { brain, sync: async () => 'unchanged' }
   }
-  let lastSyncedFp = ''
+  const build = brain.build.bind(brain)
+  const checkpoint = kbSyncCheckpoint(brain.brainDir, live.dbPath)
+  let lastSyncedFp = checkpoint.read()
+  const synced = (fingerprint: string) => { lastSyncedFp = fingerprint; checkpoint.write(fingerprint) }
   let inflight: Promise<KnowledgeSyncOutcome> | null = null
+  let tail = Promise.resolve()
+  const serialize = <T>(work: () => Promise<T>): Promise<T> => {
+    const result = tail.then(work)
+    tail = result.then(() => {}, () => {})
+    return result
+  }
 
   const sync = (): Promise<KnowledgeSyncOutcome> => {
     if (inflight) return inflight
-    inflight = (async () => {
+    inflight = serialize(async (): Promise<KnowledgeSyncOutcome> => {
       let didSync = false
       while (true) {
         const fp = live.fingerprint()
-        if (!fp || fp === lastSyncedFp) return didSync ? 'synced' : 'unchanged'
+        // Empty before the first KB build is Stage 2-only; empty after a KB build must remove stale anchors once.
+        if (fp === lastSyncedFp || (!fp && lastSyncedFp === undefined)) return didSync ? 'synced' : 'unchanged'
         const mode = process.env.WORKBENCH_BRAIN_SYNC_MODE === 'auto' ? 'auto' : 'rule'
-        const built = await brain.build!({ dbPath: live.dbPath, mode, fallbackToPilot: false })
+        const built = await build({ dbPath: live.dbPath, mode, fallbackToPilot: false })
         if (!built.ok) return 'failed'
-        lastSyncedFp = fp
+        synced(fp)
         didSync = true
       }
-    })().finally(() => { inflight = null })
+    }).finally(() => { inflight = null })
     return inflight
   }
 
@@ -140,8 +159,17 @@ export function attachBrainKnowledgeSync(
     sync,
     brain: {
       ...brain,
+      build(input) {
+        return serialize(async () => {
+          const matchesDb = input?.dbPath && resolve(input.dbPath) === live.dbPath
+          const fingerprint = matchesDb ? live.fingerprint() : undefined
+          const result = await build(input)
+          if (result.ok && fingerprint !== undefined) synced(fingerprint)
+          return result
+        })
+      },
       async query(input) {
-        await sync()
+        if (await sync() === 'failed') return { ok: false, reason: 'unavailable' }
         return brain.query(input)
       },
     },

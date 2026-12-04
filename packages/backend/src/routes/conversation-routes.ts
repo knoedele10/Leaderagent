@@ -1,10 +1,12 @@
 import type { ConversationDetail, ConversationMode, CreateConversationRequest, SendMessageRequest, SubmitFeedbackRequest } from '@leader/shared'
+import { LOCAL_FALLBACK_MODEL_ID } from '../agent/index.js'
 import { hasRole } from '../auth/index.js'
+import { replayExistingMessage } from '../store/message-request.js'
 import { decodeSegment, projectConversationForViewer, readJsonBody, sendApiError, sendJson } from './http-base.js'
 import type { RouteContext } from './route-context.js'
 
 export async function conversationRoutes(context: RouteContext) {
-  const { method, pathname, req, res, store, runService, knowledge, requireAuthenticatedUser } = context
+  const { method, pathname, req, res, store, runService, knowledge, gateway, requireAuthenticatedUser } = context
     // 4. Conversations
   if (method === 'GET' && pathname === '/api/conversations') {
     const user = requireAuthenticatedUser(req, res)
@@ -92,8 +94,8 @@ export async function conversationRoutes(context: RouteContext) {
       sendApiError(res, 400, 'INVALID_INPUT', '提问内容不能为空且不得超过 4000 个字符。')
       return
     }
-    if (modelId && modelId.length > 128) {
-      sendApiError(res, 400, 'INVALID_INPUT', 'modelId 长度非法。')
+    if (body.modelId !== undefined && (!modelId || modelId.length > 128)) {
+      sendApiError(res, 400, 'INVALID_INPUT', 'modelId 格式或长度非法。')
       return
     }
 
@@ -105,6 +107,16 @@ export async function conversationRoutes(context: RouteContext) {
     if (conv.mode !== 'ask') {
       sendApiError(res, 400, 'INVALID_INPUT', '当前批次回合仅支持 ask 对话模式。')
       return
+    }
+
+    if (modelId && modelId !== LOCAL_FALLBACK_MODEL_ID) {
+      const { models } = await gateway.getCatalog()
+      if (!models.some(model => model.id === modelId)) {
+        const prior = replayExistingMessage(store.db, conversationId, user.id, requestId, content)
+        if (prior.kind === 'replay') return sendJson(res, 202, { runId: prior.runId, turnId: prior.turnId })
+        if (prior.kind === 'conflict') return sendApiError(res, 409, 'REQUEST_CONFLICT', '相同 requestId 对应的消息内容不一致。')
+        return sendApiError(res, 400, 'INVALID_INPUT', '所选模型不在当前可用目录中。')
+      }
     }
 
     const begun = store.beginMessageRun({

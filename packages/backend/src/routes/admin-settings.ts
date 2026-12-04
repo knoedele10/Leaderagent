@@ -2,7 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   MODEL_PROVIDERS, ModelSettingsValidationError, type ModelSettingsInput, type ModelSettingsStore,
 } from '../agent/index.js'
-import { invalid, readMaterial, readOpsJson, sendOps } from './ops-http.js'
+import { invalid, OpsError, readOpsJson, sendOps } from './ops-http.js'
+
+let activeModelProbes = 0
 
 function parseInput(body: Record<string, unknown>): ModelSettingsInput {
   const pickText = (key: string) => {
@@ -55,13 +57,17 @@ export function createAdminSettingsRoutes(modelSettings?: ModelSettingsStore) {
       }
     }
     if (path === '/api/admin/settings/model/test' && req.method === 'POST') {
-      const body = await readMaterial(req)
+      const input = parseInput(await readOpsJson(req))
+      if (activeModelProbes >= 2) throw new OpsError(429, 'REQUEST_CONFLICT', '模型连接探测繁忙，请稍后重试。')
+      activeModelProbes += 1
       try {
-        sendOps(res, 200, await modelSettings.testConnection(parseInput(body)))
+        sendOps(res, 200, await modelSettings.testConnection(input))
         return true
       } catch (err) {
         if (err instanceof ModelSettingsValidationError) return invalid(err.message)
         throw err
+      } finally {
+        activeModelProbes -= 1
       }
     }
     return false

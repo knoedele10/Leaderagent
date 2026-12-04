@@ -6,21 +6,21 @@ const TYPE_LABELS = {
   framework: '思维框架', skill: '技能打法', style: '风格档案', entity: '实体节点',
 };
 
-export function cardsSection({ api, signal, dialogs }) {
+export function cardsSection({ api, signal, dialogs, withRebuild = work => work() }) {
   const wrap = node('section', null, 'stack');
   const kpis = node('div', null, 'kpi-grid'), filters = node('div', null, 'pill-bar');
   const list = node('div', null, 'stack');
   const search = node('input'); search.type = 'search'; search.placeholder = '按标题、场景、母题或判断正文筛选公开认知卡…';
   let data, activeType = 'all', epoch = 0;
 
-  const rebuildBtn = button('重编图谱与 bge-m3 向量', async () => {
+  const rebuildBtn = button('重编图谱与 bge-m3 向量', () => withRebuild(async () => {
     rebuildBtn.disabled = true;
     try {
       const next = await api('/api/admin/brain/rebuild', { body: { mode: 'auto' } });
       if (!signal.aborted) { applyData(next); notice('图谱、公开认知卡与向量索引已更新。'); }
     } catch (error) { if (!signal.aborted) notice(error.message, true); }
     finally { rebuildBtn.disabled = false; }
-  });
+  }));
 
   const head = node('div', null, 'section-head');
   const titleBox = node('div', null, 'stack');
@@ -46,6 +46,7 @@ export function cardsSection({ api, signal, dialogs }) {
       return;
     }
 
+    if (filtered.length > 80) list.append(node('p', '仅展示前 80 张，请缩小筛选范围查看其余 ' + (filtered.length - 80) + ' 张。', 'muted'));
     for (const c of filtered.slice(0, 80)) {
       const card = node('details', null, 'item');
       card.append(node('summary', '[' + (TYPE_LABELS[c.card_type] || c.card_type) + '] ' + c.id + ' · ' + c.title));
@@ -79,11 +80,14 @@ export function cardsSection({ api, signal, dialogs }) {
       kpi('图谱点 / 边', (sum.nodeCount ?? 0) + ' / ' + (sum.edgeCount ?? 0)),
       kpi('bge-m3 向量', (vec.count ?? 0) + ' 条', vec.embeddingMode || 'disabled')
     );
+    const previousFocus = filters.contains(document.activeElement) ? document.activeElement?.dataset.cardType : undefined;
     filters.replaceChildren();
     const counts = data?.typeCounts || {};
     for (const [key, label] of Object.entries(TYPE_LABELS)) {
       const n = key === 'all' ? (sum.cardCount ?? 0) : (counts[key] ?? 0);
-      filters.append(button(label + ' (' + n + ')', () => { activeType = key; applyData(data); }, key === activeType ? 'primary' : 'quiet'));
+      const select = button(label + ' (' + n + ')', () => { activeType = key; applyData(data); }, key === activeType ? 'primary' : 'quiet');
+      select.dataset.cardType = key; filters.append(select);
+      if (previousFocus === key) select.focus();
     }
     renderCards();
   }
@@ -99,6 +103,6 @@ export function cardsSection({ api, signal, dialogs }) {
       if (!signal.aborted && pass === epoch) kpis.replaceChildren(node('p', error.message, 'error'), button('重试', refresh));
     }
   }
-  return { wrap, refresh, applyData };
+  return { wrap, refresh, applyData, setRebuildBusy: value => { rebuildBtn.disabled = value; } };
 }
 `;

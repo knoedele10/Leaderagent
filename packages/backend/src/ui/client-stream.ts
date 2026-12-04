@@ -4,7 +4,7 @@ export function followRun(id, config) {
   const { request, signal, update, stalled, connection, admin } = config;
   const path = '/api/runs/' + encodeURIComponent(id);
   let current = { id, status: 'running', sequence: -1, text: '', trace: [] };
-  let source, timer, closed = false, recovering = false, attempts = 0;
+  let source, timer, closed = false, recovering = false, polls = 0, failures = 0;
   function clearTimer() { if (timer != null) clearTimeout(timer); }
   function close() {
     closed = true;
@@ -22,18 +22,18 @@ export function followRun(id, config) {
     if (closed || recovering) return;
     source?.close(); clearTimer(); recovering = true;
     connection?.('连接中断，正在同步运行状态…');
+    polls++;
     try {
       const snapshot = await request(path, { signal });
-      accept(snapshot);
+      accept(snapshot); failures = 0;
       if (!closed) {
-        attempts += 1;
-        if (attempts >= 160) { close(); stalled('连接仍未恢复，请重新查看运行状态。'); }
+        if (polls >= 160) { close(); stalled('连接仍未恢复，请重新查看运行状态。'); }
         else timer = setTimeout(recover, 600);
       }
     } catch (error) {
-      attempts += 1;
+      failures++;
       if (closed || signal?.aborted) return;
-      if (error.status === 401 || error.status === 404 || attempts >= 4) { close(); stalled(error.message); }
+      if (error.status === 401 || error.status === 404 || failures >= 4 || polls >= 160) { close(); stalled(error.message); }
       else timer = setTimeout(recover, 850);
     } finally { recovering = false; }
   }

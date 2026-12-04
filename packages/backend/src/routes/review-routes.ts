@@ -7,6 +7,7 @@ import type { OpsStore } from '../store/ops-store.js'
 import { boundedText, conflict, invalid, missing, offline, readOpsJson, segment, sendOps } from './ops-http.js'
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+const correctionRequest = (key: string) => `correction-${digest(key)}`
 const labels: Record<string, string> = {
   conflict: '规则冲突需裁决', promotion_confirm: '多来源推断待确认',
   directive_confirm: '新口径待确认', gap_clarify: '高风险口径缺书面依据',
@@ -25,19 +26,23 @@ export function createReviewRoutes(ops: OpsStore, brain: BrainBridge) {
     pending.add(key)
     try { return await fn() } finally { pending.delete(key) }
   }
-  async function publishCorrection(key: string, leaderId: string, conclusion: string, note: string,
-    visibility: 'public' | 'private' = 'public'): Promise<BrainPublish> {
-    const requestId = `correction-${digest(key).slice(0, 64)}`
+  async function publishCorrection(key: string, leaderId: string, conclusion: string, conditionsNote: string, rationale: string,
+    question: string, visibility: 'public' | 'private' = 'public'): Promise<BrainPublish> {
+    const requestId = correctionRequest(key)
     const old = await brain.receipt({ requestId })
     if (!old.ok) return offline()
     if (old.value.ingest) {
-      if (!(await brain.compile()).ok) return offline()
+      if (old.value.ingest.card_ids.length && !(await brain.compile()).ok) return offline()
       return old.value.ingest
     }
-    const { campus, format } = analyzeTurn({ prompt: note }).conditions
-    const conditions = { ...(campus ? { campus } : {}), ...(format ? { format } : {}) }
+    const { campus, format, courseType, learnerGroup } = analyzeTurn({ prompt: conditionsNote }).conditions
+    const isRefund = [question, conclusion, conditionsNote].some(prompt => analyzeTurn({ prompt }).scenario === 'refund')
+    const refundStage = isRefund ? analyzeTurn({ prompt: `退款 ${conditionsNote}` }).conditions.refundStage : undefined
+    const conditions = Object.fromEntries(Object.entries({ campus, format, refundStage, courseType, learnerGroup })
+      .filter(([, value]) => Boolean(value)))
     const result = await brain.ingest({ requestId, sourceId: requestId, leaderId, kind: 'correction',
-      text: JSON.stringify({ text: conclusion, visibility, conditions, decisive_conditions: Object.keys(conditions) }) })
+      text: JSON.stringify({ text: conclusion, visibility, conditions, decisive_conditions: Object.keys(conditions),
+        ...(rationale ? { rationale } : {}), ...(conditionsNote ? { conditions_note: conditionsNote } : {}) }) })
     if (!result.ok) return offline()
     return result.value
   }
@@ -66,12 +71,23 @@ export function createReviewRoutes(ops: OpsStore, brain: BrainBridge) {
           rationale: boundedText(body.rationale, 1000), conditionsNote: boundedText(body.conditionsNote, 500) } : undefined
         if (correction && !brain.enabled) return offline()
         const fingerprint = digest(JSON.stringify({ action, correction }))
-        const row = ops.startReview(id, fingerprint, actor.id, correction)
+        let row = ops.startReview(id, fingerprint, actor.id, correction)
+        if (row.fingerprint !== fingerprint && row.status === 'pending' && !row.card_id && !row.whisper_id && brain.enabled) {
+          const receipt = await brain.receipt({ requestId: correctionRequest(`${id}:${row.fingerprint}`) })
+          if (receipt.ok && receipt.value.ingest?.card_ids.length === 0) {
+            ops.clearReviewAttempt(id, row.fingerprint)
+            row = ops.startReview(id, fingerprint, actor.id, correction)
+          }
+        }
         if (row.fingerprint !== fingerprint) return conflict('该复盘已有另一次处理记录。')
         if (!correction || row.status === 'corrected' || row.whisper_id) return sendOps(res, 200, ops.review(id)!)
-        const result = await publishCorrection(`${id}:${fingerprint}`, actor.id, correction.conclusion, correction.conditionsNote)
+        const result = await publishCorrection(`${id}:${fingerprint}`, actor.id, correction.conclusion,
+          correction.conditionsNote, correction.rationale, item.question)
         const cardId = result.card_ids[0]
-        if (!cardId) return conflict('未生成可发布的纠偏卡，请核对内容。')
+        if (!cardId) {
+          ops.clearReviewAttempt(id, fingerprint)
+          return conflict('未生成可发布的纠偏卡，请修改内容后重试。')
+        }
         ops.linkReview(id, cardId, result.whisper_ids[0])
         return sendOps(res, 200, ops.review(id)!)
       }
@@ -86,8 +102,18 @@ export function createReviewRoutes(ops: OpsStore, brain: BrainBridge) {
       const whisper = queue.value.find(item => item.whisper_id === id)
       if (!whisper && !saved) return missing()
       const item = whisper ? toItem(whisper, saved) : saved!
+      let intent = operation?.intent
+      // Read the existing decision/empty receipt before reserving or replacing an intent.
+      const receipt = action !== 'later' || intent
+        ? await brain.receipt({ whisperId: id, requestId: intent?.amendmentRequestId }) : undefined
+      if (receipt && !receipt.ok) return offline()
+      const previous = receipt?.value.decision
+      if (intent?.amendmentRequestId && !previous && receipt?.value.ingest?.card_ids.length === 0) {
+        ops.clearWhisperIntent(id, intent.fingerprint)
+        intent = undefined
+      }
       if (action === 'later') {
-        if (!whisper || operation?.intent) return conflict('轻问已有待发布裁决，请先完成重试。')
+        if (!whisper || intent || previous) return conflict('轻问已有待发布裁决，请先完成重试。')
         const output = { ...item, status: 'deferred' as const }
         ops.setWhisperState(output, actor.id)
         return sendOps(res, 200, output)
@@ -100,18 +126,23 @@ export function createReviewRoutes(ops: OpsStore, brain: BrainBridge) {
           Object.keys(choice).find(key => key !== 'dismiss' && item.options.includes(choice[key as keyof typeof choice]))
       if (!validDecision(decision) || (action === 'confirm' && decision === 'dismiss')) return invalid('选择的裁决不合法。')
       if (whisper && !whisper.options.includes(decision)) return invalid('这条轻问不允许该操作。')
-      const fingerprint = digest(JSON.stringify([action, decision, note]))
-      if (operation?.intent && operation.intent.fingerprint !== fingerprint) return conflict('已存在不同的待发布裁决。')
-      const visibility = operation?.intent?.visibility ?? whisper?.visibility ?? 'private'
-      ops.setWhisperState(item, actor.id, { fingerprint, visibility })
-      const receipt = await brain.receipt({ whisperId: id })
-      if (!receipt.ok) return offline()
-      const previous = receipt.value.decision
+      const rationale = action === 'amend' ? boundedText(body.rationale, 1000) : ''
+      const conditionsNote = action === 'amend' ? boundedText(body.conditionsNote, 500) : ''
+      const extras = rationale || conditionsNote ? [rationale, conditionsNote] : []
+      const fingerprint = digest(JSON.stringify([action, decision, note, ...extras]))
       if (previous && previous.decision !== decision) return conflict('轻问已有其他裁决。')
-      const amendment = action === 'amend'
-        ? await publishCorrection(`amend:${id}:${digest(note)}`, actor.id, note, '', visibility) : null
+      if (intent && intent.fingerprint !== fingerprint) return conflict('已存在不同的待发布裁决。')
+      const visibility = intent?.visibility ?? whisper?.visibility ?? 'private'
+      const amendmentKey = action === 'amend' ? `amend:${id}:${digest(extras.length ? JSON.stringify([note, ...extras]) : note)}` : undefined
+      ops.setWhisperState(item, actor.id, { fingerprint, visibility,
+        ...(amendmentKey ? { amendmentRequestId: correctionRequest(amendmentKey) } : {}) })
+      const amendment = amendmentKey
+        ? await publishCorrection(amendmentKey, actor.id, note, conditionsNote, rationale, item.question, visibility) : null
       const amendedCard = amendment?.card_ids[0]
-      if (amendment && !amendedCard) return conflict('修订未生成新卡，原轻问仍保留。')
+      if (amendment && !amendedCard) {
+        ops.clearWhisperIntent(id, fingerprint)
+        return conflict('修订未生成新卡，原轻问仍保留，可以修改后重试。')
+      }
       const result = previous ? (await brain.compile()).ok ? { ok: true as const, value: { cardId: previous.card_id } } : null
         : await brain.resolveWhisper({ whisperId: id, decision, leaderId: actor.id, note: note || `领导已选择：${choice[decision]}` })
       if (!result?.ok) return offline()

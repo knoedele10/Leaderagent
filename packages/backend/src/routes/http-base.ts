@@ -40,14 +40,32 @@ export function sendApiError(
   sendJson(res, status, envelope, extraHeaders)
 }
 
-export function applyCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
+export function applyCorsHeaders(req: IncomingMessage, res: ServerResponse, allowedOrigins: ReadonlySet<string>): boolean {
+  res.setHeader('Vary', 'Origin')
   const origin = req.headers.origin
-  if (!origin) return
+  if (origin === undefined) return true
+  const scheme = 'encrypted' in req.socket && req.socket.encrypted ? 'https' : 'http'
+  let sameOrigin = ''
+  try { if (req.headers.host) sameOrigin = new URL(`${scheme}://${req.headers.host}`).origin } catch { /* invalid Host */ }
+  if (!origin || (origin !== sameOrigin && !allowedOrigins.has(origin))) return false
   res.setHeader('Access-Control-Allow-Origin', origin)
   res.setHeader('Access-Control-Allow-Credentials', 'true')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
-  res.setHeader('Vary', 'Origin')
+  return true
+}
+
+export function getAllowedOrigins(raw = process.env.WORKBENCH_ALLOWED_ORIGINS ?? ''): Set<string> {
+  const allowed = new Set<string>()
+  for (const item of raw.trim().split(/[\s,]+/u)) {
+    try {
+      const url = new URL(item)
+      if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password && url.href === `${url.origin}/`) {
+        allowed.add(url.origin)
+      }
+    } catch { /* a malformed or wildcard origin never grants access */ }
+  }
+  return allowed
 }
 
 export async function readJsonBody<T>(req: IncomingMessage): Promise<T> {

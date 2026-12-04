@@ -1,8 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { AuthUser, MaterialRecord, ReviewQueueItem, ReviewTriggerKind, RunAnswer, WhisperItem } from '@leader/shared'
 
-export interface StoredMaterial extends MaterialRecord { sourceId: string }
-export interface WhisperIntent { fingerprint: string; visibility: 'public' | 'private' }
+export type MaterialRoute = 'knowledge_sqlite' | 'document' | 'interview' | 'chat_log'
+export interface StoredMaterial extends MaterialRecord { sourceId: string; processingRoute: MaterialRoute | null }
+export interface WhisperIntent { fingerprint: string; visibility: 'public' | 'private'; amendmentRequestId?: string }
 type StoredWhisper = { item: WhisperItem; intent?: WhisperIntent }
 function parseWhisper(raw: string): StoredWhisper {
   const data = JSON.parse(raw) as StoredWhisper | WhisperItem
@@ -15,7 +16,8 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS materials (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
   uploaded_by TEXT NOT NULL REFERENCES users(id), source_id TEXT NOT NULL,
-  card_ids_json TEXT, whisper_ids_json TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  card_ids_json TEXT, whisper_ids_json TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  processing_route TEXT
 );
 CREATE TABLE IF NOT EXISTS review_resolutions (
   answer_id TEXT PRIMARY KEY REFERENCES runs(answer_id), fingerprint TEXT NOT NULL,
@@ -52,11 +54,14 @@ function mapReview(row: ReviewRow): ReviewQueueItem | undefined {
     ...(row.feedback_reason ? { feedbackReason: row.feedback_reason } : {}) }
 }
 const materialColumns = `id, name, kind, status, uploaded_by AS uploadedBy, source_id AS sourceId,
- created_at AS createdAt, updated_at AS updatedAt, error`
+ created_at AS createdAt, updated_at AS updatedAt, error, processing_route AS processingRoute`
 
 export class OpsStore {
   constructor(private db: DatabaseSync) {
     db.exec(SCHEMA)
+    if (!db.prepare('PRAGMA table_info(materials)').all().some(row => row.name === 'processing_route')) {
+      db.exec('ALTER TABLE materials ADD COLUMN processing_route TEXT')
+    }
     db.prepare("UPDATE materials SET status='failed', error='处理已中断，请重试。' WHERE status='processing'").run()
   }
   users(): AuthUser[] {
@@ -70,10 +75,10 @@ export class OpsStore {
     return this.db.prepare(`SELECT ${materialColumns} FROM materials ORDER BY created_at DESC LIMIT 250`)
       .all() as unknown as StoredMaterial[]
   }
-  addMaterial(input: { id: string; name: string; kind: string; actor: string; sourceId: string }) {
+  addMaterial(input: { id: string; name: string; kind: string; actor: string; sourceId: string; processingRoute?: MaterialRoute }) {
     const stamp = now()
-    this.db.prepare(`INSERT INTO materials (id,name,kind,status,uploaded_by,source_id,created_at,updated_at)
-      VALUES (?,?,?,'queued',?,?,?,?)`).run(input.id,input.name,input.kind,input.actor,input.sourceId,stamp,stamp)
+    this.db.prepare(`INSERT INTO materials (id,name,kind,status,uploaded_by,source_id,created_at,updated_at,processing_route)
+      VALUES (?,?,?,'queued',?,?,?,?,?)`).run(input.id,input.name,input.kind,input.actor,input.sourceId,stamp,stamp,input.processingRoute ?? null)
   }
   claimMaterial(id: string) {
     return this.db.prepare(`UPDATE materials SET status='processing', error=NULL, updated_at=? WHERE id=?
@@ -108,6 +113,10 @@ export class OpsStore {
       correction ? '[由 Python 脱敏归档]' : null, null, null, correction ? null : now())
     return this.resolution(id)!
   }
+  clearReviewAttempt(id: string, fingerprint: string) {
+    this.db.prepare(`DELETE FROM review_resolutions WHERE answer_id=? AND fingerprint=?
+      AND status='pending' AND card_id IS NULL AND whisper_id IS NULL`).run(id, fingerprint)
+  }
   linkReview(id: string, cardId: string, whisperId?: string) {
     this.db.prepare('UPDATE review_resolutions SET card_id=?,whisper_id=?,status=?,resolved_at=? WHERE answer_id=?')
       .run(cardId, whisperId ?? null, whisperId ? 'pending' : 'corrected', whisperId ? null : now(), id)
@@ -129,6 +138,11 @@ export class OpsStore {
   unfinishedWhispers(): WhisperItem[] {
     return this.db.prepare("SELECT response_json FROM whisper_states WHERE state <> 'answered'").all()
       .map(row => parseWhisper(String(row.response_json))).filter(record => record.intent).map(record => record.item)
+  }
+  clearWhisperIntent(id: string, fingerprint: string) {
+    this.db.prepare(`UPDATE whisper_states SET response_json=json_remove(response_json,'$.intent'),updated_at=?
+      WHERE whisper_id=? AND state<>'answered' AND json_extract(response_json,'$.intent.fingerprint')=?`)
+      .run(now(), id, fingerprint)
   }
   setWhisperState(item: WhisperItem, actor: string, intent?: WhisperIntent) {
     this.db.prepare(`INSERT INTO whisper_states(whisper_id,state,response_json,updated_by,updated_at) VALUES(?,?,?,?,?)

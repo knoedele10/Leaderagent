@@ -17,17 +17,24 @@ test('admin configures model API with masked secrets, SSRF guard, isolated persi
   for (const k of envKeys) delete process.env[k]
 
   const mockModel = createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json')
+    if (req.headers.authorization !== 'Bearer sk-secret-9876abcd') {
+      res.writeHead(401); res.end(JSON.stringify({ error: { message: 'unauthorized' } })); return
+    }
     if (req.url === '/v1/models') {
-      if (req.headers.authorization !== 'Bearer sk-secret-9876abcd') {
-        res.writeHead(401, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ error: { message: 'unauthorized' } }))
-        return
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ data: [{ id: 'custom-model-v1' }, { id: 'bge-m3:latest' }] }))
+      res.end(JSON.stringify({ data: [{ id: 'custom-model-v1' }, { id: 'bge-m3:latest' }] })); return
+    }
+    if (req.url === '/v1/chat/completions' || req.url === '/no-list/chat/completions') {
+      let raw = ''
+      req.on('data', chunk => { raw += chunk })
+      req.on('end', () => {
+        const { model } = JSON.parse(raw)
+        if (model !== 'custom-model-v1') { res.writeHead(404); res.end('{}'); return }
+        res.end(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }))
+      })
       return
     }
-    res.writeHead(404); res.end()
+    res.writeHead(404); res.end('{}')
   })
   await new Promise<void>(resolve => mockModel.listen(0, '127.0.0.1', resolve))
   const mockAddr = mockModel.address() as { port: number }
@@ -99,7 +106,24 @@ test('admin configures model API with masked secrets, SSRF guard, isolated persi
   })
   assert.equal(okTest.status, 200)
   assert.equal(okTest.data.ok, true)
+  assert.equal(okTest.data.modelsReachable, true)
+  assert.equal(okTest.data.chatReachable, true)
   assert.deepEqual(okTest.data.models, ['custom-model-v1'])
+
+  const wrongModel = await call(srv1.baseUrl, '/api/admin/settings/model/test', adm1, 'POST', {
+    provider: 'openai_compatible', baseUrl: mockBase, apiKey: 'sk-secret-9876abcd', modelId: 'invalid-model-id',
+  })
+  assert.equal(wrongModel.data.ok, false)
+  assert.equal(wrongModel.data.modelsReachable, true)
+  assert.equal(wrongModel.data.chatReachable, false)
+  assert.deepEqual(wrongModel.data.models, ['custom-model-v1'])
+
+  const noList = await call(srv1.baseUrl, '/api/admin/settings/model/test', adm1, 'POST', {
+    provider: 'openai_compatible', baseUrl: mockBase.replace('/v1', '/no-list'), apiKey: 'sk-secret-9876abcd', modelId: 'custom-model-v1',
+  })
+  assert.equal(noList.data.ok, true)
+  assert.equal(noList.data.modelsReachable, false)
+  assert.equal(noList.data.chatReachable, true)
 
   // 4. Save -> masked response, hot reload in /api/workbench/models & /api/health, and preserve key on blank update
   const saved = await call(srv1.baseUrl, '/api/admin/settings/model', adm1, 'PUT', {

@@ -78,7 +78,7 @@ export interface BrainBridge {
   listWhispers(): Promise<BrainReply<BrainWhisper[]>>
   resolveWhisper(input: { whisperId: string; decision: BrainWhisperDecision; leaderId: string; note: string }):
     Promise<BrainReply<{ cardId: string }>>
-  compile(): Promise<BrainReply<true>>
+  compile(input?: { mode?: 'rule' | 'auto' }): Promise<BrainReply<true>>
   build?(input?: { dbPath?: string; mode?: 'rule' | 'auto'; fallbackToPilot?: boolean }):
     Promise<BrainReply<{ sourceMode: string }>>
 }

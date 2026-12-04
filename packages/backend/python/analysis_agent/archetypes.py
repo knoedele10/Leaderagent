@@ -108,7 +108,7 @@ ARCHETYPE_CATALOG: list[dict[str, Any]] = [
         ],
         "boundary_note": "可迁移优先级裁决顺序；具体顺延周期（如一周）视当期实际人力负荷定夺。",
         "question_types": ["决策取舍"],
-        "risks": ["external_commitment"],
+        "risks": [],
     },
     {
         "name": "多条件门禁与分场景执行核验",

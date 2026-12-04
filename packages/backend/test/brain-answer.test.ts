@@ -48,6 +48,39 @@ test('ordinary analogy uses confirmed judgment without invented citations or clo
 
 const handover = '新同事刚转岗接手，两边重复核对同一份资料怎么办？'
 
+test('contextless openings ask once without any retrieval, then a new concrete turn can use Brain', async () => {
+  const queries: string[] = []
+  const { agent, roles, calls, streamCalls } = runtimeFor(analogical, {
+    loopback: true,
+    knowledge: { ...createMockKnowledgePort(), async retrieve({ query }) {
+      queries.push(query)
+      return { citations: [] }
+    } },
+  })
+  const prior = { scenario: 'refund', pendingQuestion: '这笔退款能退多少？' }
+  for (const prompt of ['我有问题', '能帮我看看吗？', '换个问题，我想问一下。', '你好，我有个问题！', '在吗？我有个问题']) {
+    const got = await agent.run({ ...request, prompt,
+      ...(prompt.startsWith('换个') ? { previousConditions: prior, previousClarifyRounds: 4 } : {}) })
+    assert.equal(got.answer.kind, 'needs_more_info')
+    assert.match(got.finalText, /^你想问的是什么事[？?]$/)
+    assert.deepEqual(got.answer.citations, [])
+    assert.deepEqual(got.answer.steps, [])
+    assert.equal(got.answer.clarifications, undefined)
+    assert.deepEqual(got.nextConditions, {})
+    assert.equal(got.nextClarifyRounds, 0)
+  }
+  assert.deepEqual(queries, [])
+  assert.deepEqual(roles, [])
+  assert.equal(calls(), 0)
+  assert.equal(streamCalls(), 0)
+
+  const opening = await agent.run({ ...request, prompt: '帮我看看' })
+  const unfamiliar = '客户临时变更验收口径'
+  await agent.run({ ...request, prompt: unfamiliar, previousConditions: opening.nextConditions })
+  await agent.run({ ...request, prompt: '帮我看看，' + handover, previousConditions: opening.nextConditions })
+  assert.deepEqual(queries, [unfamiliar, '帮我看看，' + handover])
+})
+
 test('vector-only precedent falls back to sanitized actions but never outranks an applicable mother card', async () => {
   const example = { ...analogical.matched_cards[0]!, id: 'CASE-ANALOGY', card_type: 'case_summary',
     match_score: { hop: 0, cosine: 0.58, literal: 0, archetype: 0, semantic: 3.32, total: 3.32 },

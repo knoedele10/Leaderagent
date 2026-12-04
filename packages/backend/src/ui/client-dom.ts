@@ -21,7 +21,7 @@ export function notice(text, error = false) {
 export const pathId = id => encodeURIComponent(String(id));
 export const roleLabel = { employee: '员工', leader: '领导', admin: '管理员' };
 export function actionbar(...buttons) {
-  const bar = node('div', null, 'actions'); bar.append(...buttons); return bar;
+  const bar = node('div', null, 'actions'); bar.append(...buttons.filter(Boolean)); return bar;
 }
 export function dateLabel(value) {
   const date = new Date(value || '');

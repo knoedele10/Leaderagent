@@ -75,7 +75,12 @@ test('Python publication precedes loopback embedding completion; drafts are not 
   const beforeEmbedding = await bridge.query({ query: '交接轮值负责人', viewerRole: 'employee' })
   assert.ok(beforeEmbedding.ok && beforeEmbedding.value.matched_cards.some(c => c.id === approval.value.cardId))
   await eventually(() => requests.some(batch => batch.some(text => text.includes('核对轮值负责人'))))
+  let compiled = false
+  const foreground = bridge.compile().then(reply => { compiled = true; return reply })
+  await sleep(220)
+  assert.equal(compiled, false, 'a foreground build must wait for the active embedding writer')
   release()
+  assert.equal((await foreground).ok, true)
   await eventually(async () => {
     const index = await readFile(join(root, 'graph', 'embeddings.json'), 'utf8').catch(() => '')
     return index.includes(approval.value.cardId)

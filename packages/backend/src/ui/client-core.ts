@@ -30,7 +30,9 @@ function showLogin(message) {
 }
 function showPage(next) {
   if (!session?.pages.includes(next)) return;
+  const returningToChat = next === 'chat' && page !== next;
   page = next;
+  if (returningToChat) void session.chat.refreshModels();
   for (const key of Object.keys(navigation)) q('page-' + key).hidden = key !== next;
   for (const link of q('top-nav').children) {
     if (link.dataset.page === next) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
@@ -38,11 +40,14 @@ function showPage(next) {
   void session.ops.refresh(page);
 }
 async function loadPreference(active) {
-  const control = q('preference'); control.disabled = true;
+  const control = q('preference'), retry = q('preference-retry');
+  control.disabled = true; retry.hidden = true;
   try {
     const result = await active.api('/api/me/answer-preference');
-    if (session === active) { control.value = result.style; control.disabled = false; }
-  } catch (error) { if (session === active) notice(error.message, true); }
+    if (session === active) control.value = result.style;
+  } catch (error) {
+    if (session === active) { notice(error.message, true); retry.hidden = false; }
+  } finally { if (session === active) control.disabled = false; }
 }
 async function initialize(user) {
   endSession(); notice('');
@@ -114,6 +119,7 @@ q('logout').addEventListener('click', async event => {
   catch (error) { if (error.status === 401) showLogin(); else notice(error.message, true); }
   finally { el.disabled = false; }
 });
+q('preference-retry').addEventListener('click', () => { if (session) void loadPreference(session); });
 q('preference').addEventListener('change', async event => {
   const active = session, control = event.currentTarget; if (!active) return;
   const style = control.value; control.disabled = true;

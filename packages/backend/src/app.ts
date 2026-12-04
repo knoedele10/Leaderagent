@@ -13,7 +13,7 @@ import { OpsStore } from './store/ops-store.js'
 import { createAdminRoutes } from './routes/admin-routes.js'
 import { createReviewRoutes } from './routes/review-routes.js'
 import { OpsError } from './routes/ops-http.js'
-import { applyCorsHeaders, HttpRouteError, readJsonBody, sendApiError, sendJson } from './routes/http-base.js'
+import { applyCorsHeaders, getAllowedOrigins, HttpRouteError, readJsonBody, sendApiError, sendJson } from './routes/http-base.js'
 import { conversationRoutes } from './routes/conversation-routes.js'
 import { handleKnowledgeRoutes, MemoryReviewError } from './routes/knowledge-routes.js'
 import { runRoutes } from './routes/run-routes.js'
@@ -96,6 +96,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
   }
 
   const openSseResponses = new Set<{ close: () => void }>()
+  const allowedOrigins = getAllowedOrigins()
 
   const requireAuthenticatedUser = (req: IncomingMessage, res: ServerResponse) => {
     const user = auth.authenticateCookie(req.headers.cookie)
@@ -118,7 +119,10 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     const parsedUrl = new URL(req.url ?? '/', 'http://localhost')
     const pathname = parsedUrl.pathname
     if (handleUiRoutes(method, pathname, res)) return
-    applyCorsHeaders(req, res)
+    const trustedOrigin = applyCorsHeaders(req, res, allowedOrigins)
+    if (!trustedOrigin && method !== 'GET' && method !== 'HEAD') {
+      return sendApiError(res, 403, 'FORBIDDEN', '请求来源不受信任。')
+    }
     if (method === 'OPTIONS') {
       res.writeHead(204)
       res.end()
@@ -195,17 +199,11 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
       if (actor.role !== (admin ? 'admin' : 'leader')) {
         return sendApiError(res, 403, 'FORBIDDEN', '当前角色无权操作。')
       }
-      const origin = req.headers.origin
-      if (method !== 'GET' && origin && origin !== `http://${req.headers.host}`
-        && origin !== `https://${req.headers.host}` && !/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin)
-        && origin !== process.env.WORKBENCH_FRONTEND_ORIGIN) {
-        return sendApiError(res, 403, 'FORBIDDEN', '请求来源不受信任。')
-      }
       return (admin ? adminRoutes : reviewRoutes)(req, res, parsedUrl, actor)
     }
 
     const context = {
-      method, pathname, req, res, store, auth, runService, knowledge,
+      method, pathname, req, res, store, auth, runService, knowledge, gateway: agent.gateway,
       requireAuthenticatedUser, openSseResponses,
     }
     if (await handleKnowledgeRoutes({ ...context, checkKnowledgeReadiness, knowledgeMode })) return

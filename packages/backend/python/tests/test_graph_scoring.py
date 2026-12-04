@@ -110,3 +110,24 @@ class GraphScoringTest(unittest.TestCase):
             self.assertEqual(tail["match_score"]["hop"], 1)
             self.assertIsNone(tail["match_score"]["cosine"])
             self.assertNotIn(hidden.id, json.dumps(result))
+
+    def test_archetype_only_fw_suppresses_spurious_missing_conditions(self):
+        fw = card(
+            "FW-0001", "试听预约与改期两步核验框架", kind="framework",
+            decisive_conditions=["campus", "format"],
+            tags=CardTags(topics=["试听预约", "改期管理"], scenes=["试听预约与改期"],
+                          archetypes=["多条件门禁与分场景执行核验"]),
+        )
+        graph = build_knowledge_graph([fw], [], "fixture")
+        leave = query_graph(graph, "孩子突然发烧去医院急诊了，能按特殊请假顺延或者补课吗？")
+        self.assertEqual(leave["missing_conditions"], [])
+        trial = query_graph(graph, "试听预约怎么改期？")
+        self.assertEqual(trial["missing_conditions"], ["campus", "format"])
+
+        direct_rule = card("RULE-0004", "口语打卡氛围", kind="policy_rule", aliases=["口语打卡"],
+                           tags=CardTags(topics=["口语打卡"]))
+        sec_case = card("CASE-0030", "口语打卡线上案例", kind="case_summary",
+                        decisive_conditions=["format"], tags=CardTags(topics=["口语打卡"]))
+        direct_res = query_graph(build_knowledge_graph([direct_rule, sec_case], [], "fixture"), "口语打卡")
+        self.assertEqual(direct_res["direct_seed_ids"], ["RULE-0004"])
+        self.assertEqual(direct_res["missing_conditions"], [])

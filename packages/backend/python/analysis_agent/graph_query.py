@@ -102,8 +102,15 @@ def query_graph(
     relevant, _ = select_seeds(candidates, scores, seed_ids)
     by_id = {card.id: card for card in graph.cards}
     substantive_ids = {card.id for card in visible.cards if card.card_type not in ("skill", "style")}
-    missing = sorted({key for cid in relevant if cid not in by_id and cid in substantive_ids
-                     for key in scoped[cid] or ()})
+    missing = sorted({
+        key
+        for cid in relevant
+        if cid not in by_id
+        and cid in substantive_ids
+        and (scores[cid].literal > 0 or not cid.startswith("FW-"))
+        and not (direct_seeds and cid.startswith("CASE-"))
+        for key in scoped[cid] or ()
+    })
     match_mode = "direct" if direct_seeds else "analogical" if seeds else "none"
 
     adj: dict[str, list[GraphEdge]] = defaultdict(list)

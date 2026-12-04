@@ -64,14 +64,6 @@ export function buildDeterministicDraft(input: {
   conflict: boolean
   noPolicyCommitmentBlock: boolean
 }): Pick<RunAnswer, 'conclusion' | 'steps' | 'followUp' | 'confidence'> {
-  if (input.kind === 'conversation') {
-    return {
-      conclusion: '你好，我是领导工作分身。你可以直接问我业务流程规范、家长沟通口径或疑难排期判断。',
-      steps: ['直接描述当前在办的事，有校区、课程等条件也可以一并说明。'],
-      confidence: 'high',
-    }
-  }
-
   if (input.understanding.intent === 'realtime_record') {
     if (input.verifiedRecord) {
       return { conclusion: input.verifiedRecord, steps: [], confidence: 'high' }
@@ -126,15 +118,16 @@ export function formatStreamableReplyText(
   answer: Pick<RunAnswer, 'conclusion' | 'steps' | 'followUp'>,
   style?: 'brief' | 'steps',
 ): string {
+  const followUp = answer.followUp && answer.followUp !== answer.conclusion ? answer.followUp : undefined
   if (style === 'brief') {
-    return [answer.conclusion, ...answer.steps, answer.followUp].filter(Boolean).join('\n')
+    return [answer.conclusion, ...answer.steps, followUp].filter(Boolean).join('\n')
   }
-  const lines: string[] = [answer.conclusion, '']
-  answer.steps.forEach((step, idx) => {
-    lines.push(`${idx + 1}. ${step}`)
-  })
-  if (answer.followUp) {
-    lines.push('', answer.followUp)
+  const lines: string[] = [answer.conclusion]
+  if (answer.steps.length) {
+    lines.push('', ...answer.steps.map((step, idx) => `${idx + 1}. ${step}`))
+  }
+  if (followUp) {
+    lines.push('', followUp)
   }
   return lines.join('\n')
 }

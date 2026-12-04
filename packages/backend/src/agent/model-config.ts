@@ -3,12 +3,13 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import type { ModelCatalogResponse } from '@leader/shared'
+import { isLocalEndpointUrl, normalizeModelHost, validateModelBaseUrl } from './model-url-guard.js'
+export { isLocalEndpointUrl } from './model-url-guard.js'
 
 const workspaceRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 
 export const LOCAL_FALLBACK_MODEL_ID = 'local-leader-twin'
 
-const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0'])
 export const LOCAL_MODELS_CACHE_MS = 10_000
 
 export interface ModelGatewayConfig {
@@ -17,6 +18,7 @@ export interface ModelGatewayConfig {
   modelId: string
   modelLabel: string
   supportsImage: boolean
+  savedByAdmin?: boolean
 }
 
 export interface JsonCompletionParams {
@@ -24,6 +26,7 @@ export interface JsonCompletionParams {
   systemPrompt: string
   userPrompt: string
   signal?: AbortSignal
+  localOnly?: boolean
 }
 
 export interface TextStreamParams {
@@ -31,6 +34,7 @@ export interface TextStreamParams {
   systemPrompt: string
   userPrompt: string
   signal?: AbortSignal
+  localOnly?: boolean
   onDelta: (chunk: string) => void | Promise<void>
 }
 
@@ -39,14 +43,15 @@ export interface ModelGateway {
   canUseLocalModel?(): boolean
   getCatalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>
   completeJson<T>(params: JsonCompletionParams): Promise<T | null>
+  completeCloudText?(params: Omit<JsonCompletionParams, 'modelId' | 'localOnly'>): Promise<string | null>
   streamText(params: TextStreamParams): Promise<string | null>
 }
 
-export function isLocalEndpointUrl(rawUrl: string | undefined): boolean {
-  if (!rawUrl) return false
+export function canUseSavedCloudChat(config: ModelGatewayConfig): boolean {
+  if (!config.savedByAdmin || !config.apiKey?.trim() || !config.modelId.trim() || config.modelId === LOCAL_FALLBACK_MODEL_ID) return false
   try {
-    const parsed = new URL(rawUrl)
-    return LOCAL_HOSTS.has(parsed.hostname.toLowerCase())
+    const url = new URL(validateModelBaseUrl(config.baseUrl ?? ''))
+    return url.protocol === 'https:' && !isLocalEndpointUrl(url.href)
   } catch {
     return false
   }
@@ -95,12 +100,15 @@ export function loadModelGatewayConfig(overrides?: Partial<ModelGatewayConfig>):
             ? 'https://dashscope.aliyuncs.com/compatible-mode/v1'
             : undefined
 
-  const baseUrl = overrides?.baseUrl ?? pick('WORKBENCH_MODEL_URL') ?? defaultProviderUrl
-  const apiKey =
-    overrides?.apiKey ??
-    pick('WORKBENCH_MODEL_API_KEY') ??
-    pick('DEEPSEEK_API_KEY') ??
-    pick('OPENAI_API_KEY')
+  const rawBaseUrl = overrides?.baseUrl ?? pick('WORKBENCH_MODEL_URL') ?? defaultProviderUrl
+  let baseUrl: string | undefined
+  try { if (rawBaseUrl) baseUrl = validateModelBaseUrl(rawBaseUrl) } catch { /* invalid settings do not activate a model */ }
+  const host = baseUrl ? normalizeModelHost(new URL(baseUrl).hostname) : ''
+  const local = isLocalEndpointUrl(baseUrl)
+  const vendorKey = local || provider === 'ollama' || provider === 'lmstudio' ? undefined
+    : host === 'api.deepseek.com' ? pick('DEEPSEEK_API_KEY')
+    : host === 'api.openai.com' ? pick('OPENAI_API_KEY') : undefined
+  const apiKey = overrides?.apiKey ?? pick('WORKBENCH_MODEL_API_KEY') ?? vendorKey
 
   const modelId =
     overrides?.modelId ??
@@ -111,8 +119,8 @@ export function loadModelGatewayConfig(overrides?: Partial<ModelGatewayConfig>):
         ? 'deepseek-chat'
         : LOCAL_FALLBACK_MODEL_ID)
 
-  const keylessLocal = Boolean(baseUrl && (isLocalEndpointUrl(baseUrl) || provider === 'ollama' || provider === 'lmstudio'))
-  const remoteConfigured = Boolean(baseUrl && (apiKey || keylessLocal))
+  const keylessLocal = local
+  const remoteConfigured = Boolean(baseUrl && (apiKey || keylessLocal) && modelId !== LOCAL_FALLBACK_MODEL_ID)
 
   const modelLabel =
     overrides?.modelLabel ??

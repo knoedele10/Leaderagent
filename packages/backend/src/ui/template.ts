@@ -21,6 +21,7 @@ export const workbenchHtml = String.raw`<!doctype html>
       <span id="identity"></span>
       <label for="preference" class="sr-only">答复偏好</label>
       <select id="preference"><option value="steps">分步答复</option><option value="brief">精简答复</option></select>
+      <button id="preference-retry" class="quiet" type="button" hidden>重试加载偏好</button>
       <button type="button" id="logout" class="quiet">退出</button>
     </div>
   </header>
@@ -55,7 +56,9 @@ export const workbenchHtml = String.raw`<!doctype html>
           <form id="chat-form" class="composer">
             <label for="question" class="sr-only">给 Leader 提问</label>
             <textarea id="question" name="content" rows="2" maxlength="4000" placeholder="说说你遇到的情况…" required></textarea>
-            <div class="composer-bottom"><small>可补充校区、适用范围或已核实的信息</small><button id="send" type="submit" class="primary">发送</button></div>
+            <div class="composer-bottom"><small>可补充校区、适用范围或已核实的信息</small>
+              <label id="chat-model-field" for="chat-model" hidden>模型 <select id="chat-model"></select></label>
+              <button id="send" type="submit" class="primary">发送</button></div>
           </form>
         </div>
       </section>

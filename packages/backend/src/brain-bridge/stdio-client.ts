@@ -24,36 +24,35 @@ export function createStdioClient(options: Options) {
       })
       let chunks: Buffer[] = []
       let bytes = 0
-      let settled = false
-      const abort = () => finish({ ok: false, reason: 'aborted' }, true)
-      const deadline = setTimeout(() => finish({ ok: false, reason: 'timeout' }, true),
+      let failure: BrainReply<unknown> | undefined
+      const abort = () => fail({ ok: false, reason: 'aborted' }, true)
+      const deadline = setTimeout(() => fail({ ok: false, reason: 'timeout' }, true),
         payload.action === 'query' ? options.queryTimeoutMs : options.writeTimeoutMs)
-      const finish = (result: BrainReply<unknown>, kill = false) => {
-        if (settled) return
-        settled = true
-        clearTimeout(deadline)
-        signal?.removeEventListener('abort', abort)
+      const fail = (result: BrainReply<unknown>, kill = false) => {
+        if (failure) return
+        failure = result
         chunks = []
         if (kill) child.kill('SIGKILL')
-        resolve(result)
       }
-      child.on('error', () => finish({ ok: false, reason: 'unavailable' }))
+      child.on('error', () => fail({ ok: false, reason: 'unavailable' }))
       child.stdin.on('error', () => { /* close/error classifies the child exit */ })
       child.stdout.on('data', (chunk: Buffer) => {
-        if (settled) return
+        if (failure) return
         bytes += chunk.length
-        if (bytes > options.outputLimit) finish({ ok: false, reason: 'invalid_reply' }, true)
+        if (bytes > options.outputLimit) fail({ ok: false, reason: 'invalid_reply' }, true)
         else chunks.push(chunk)
       })
       child.once('close', code => {
         running--
-        if (settled) return
+        clearTimeout(deadline)
+        signal?.removeEventListener('abort', abort)
+        // Do not hand the write lock to the next child until this child has exited.
+        if (failure) { resolve(failure); return }
         try {
           const value: unknown = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'))
-          if (code === 0) finish({ ok: true, value })
-          else finish({ ok: false, reason: 'rejected' })
+          resolve(code === 0 ? { ok: true, value } : { ok: false, reason: 'rejected' })
         } catch {
-          finish({ ok: false, reason: code === 0 ? 'invalid_reply' : 'unavailable' })
+          resolve({ ok: false, reason: code === 0 ? 'invalid_reply' : 'unavailable' })
         }
       })
       signal?.addEventListener('abort', abort, { once: true })

@@ -2,12 +2,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import type { AuthUser, ConversationTurn } from '@leader/shared'
+import { getBusinessRecordId } from '../agent/business-records.js'
 import { analyzeTurn, isSameTaskFollowUp, isTopicReset } from '../agent/understand.js'
 import type { BrainBridge } from '../brain-bridge/index.js'
 import type { LiveKnowledgeRuntime } from '../knowledge-adapter/live-knowledge.js'
 import type { KnowledgeConditions } from '../knowledge-adapter/port.js'
 import type { WorkbenchStore } from '../store/index.js'
-import { boundedText, invalid, missing, offline, readMaterial, readOpsJson, sendOps } from './ops-http.js'
+import { boundedText, invalid, missing, offline, readOptionalOpsJson, readOpsJson, sendOps } from './ops-http.js'
 
 const CARD_TYPES = ['policy_rule', 'case_summary', 'judgment', 'framework', 'skill', 'style', 'entity'] as const
 const isDerived = (card: RawCard) =>
@@ -126,21 +127,31 @@ function replayTurnContext(turns: ConversationTurn[], turnId: string) {
     if (turn.role !== 'asker') continue
     const prompt = turn.content.trim()
     const next = turns[i + 1]
-    const target = next?.role === 'twin' && (next.id === turnId || next.run?.id === turnId || next.run?.turnId === turnId)
-    const continuing = isSameTaskFollowUp(prompt, prev)
-    const activePrev = continuing ? prev : undefined
-    const pending = continuing ? (activePrev?.pendingQuestion ?? activePrev?.activeQuestion) : undefined
+    const run = next?.role === 'twin' ? next.run : undefined
+    const target = turn.id === turnId || next?.id === turnId || run?.id === turnId || run?.turnId === turnId
+    if (run?.status !== 'completed' || !run.answer) { if (target) return null; continue }
+    const pending = isSameTaskFollowUp(prompt, prev) ? prev?.pendingQuestion ?? prev?.activeQuestion : undefined
     const query = pending && !prompt.includes(pending) ? `${pending.slice(0, 240)}\n补充背景：${prompt}` : prompt
     const understanding = analyzeTurn({ prompt, previousConditions: prev })
     const conds = Object.fromEntries(Object.entries(understanding.conditions)
       .filter((pair): pair is [string, string] => typeof pair[1] === 'string' && pair[0] !== 'pendingQuestion' && pair[0] !== 'activeQuestion'))
-    if (target || turn.id === turnId) return { query, conditions: conds }
-    const answer = next?.role === 'twin' ? next.run?.answer : undefined
-    const capped = isTopicReset(prompt) ? false : Boolean(answer?.clarifications?.length || answer?.kind === 'needs_more_info')
+    if (target) {
+      const retrieved = run.trace.some(step => step.phase === 'gating' && step.knowledge)
+      return retrieved ? { query, conditions: conds } : null
+    }
+    if (understanding.intent === 'social') continue
+    if (understanding.isContextlessOpening) {
+      if (!prev?.pendingQuestion || isTopicReset(prompt)) prev = undefined
+      continue
+    }
+    if (understanding.realtimeKind && getBusinessRecordId(prompt, understanding.realtimeKind)) {
+      prev = understanding.conditions
+      continue
+    }
     prev = {
       ...understanding.conditions,
-      activeQuestion: (activePrev?.activeQuestion ?? prompt).slice(0, 400),
-      ...(capped ? { pendingQuestion: query.slice(-1200) } : {}),
+      activeQuestion: (pending ?? prompt).slice(0, 400),
+      ...(run.answer.kind === 'needs_more_info' ? { pendingQuestion: query.slice(-1200) } : {}),
     }
   }
   return null
@@ -156,7 +167,7 @@ export function createAdminBrainRoutes({
     }
     if (req.method === 'POST' && path === '/api/admin/brain/rebuild') {
       if (!brain.enabled) return offline()
-      const body = await readMaterial(req)
+      const body = await readOptionalOpsJson(req)
       const requestedMode = body.mode
       if (requestedMode !== undefined && requestedMode !== 'rule' && requestedMode !== 'auto') return invalid('无效的编译模式。')
       const mode: 'rule' | 'auto' = requestedMode === 'rule' || process.env.NODE_TEST_CONTEXT ? 'rule' : 'auto'
@@ -165,7 +176,7 @@ export function createAdminBrainRoutes({
       const useBuild = Boolean(brain.build && liveKnowledge && liveKnowledge.dbPath !== ':memory:' && (hasPublished || body.sawKb === true))
       const reply = useBuild
         ? await brain.build!({ dbPath: liveKnowledge!.dbPath, mode, fallbackToPilot: false })
-        : await brain.compile()
+        : await brain.compile({ mode })
       if (!reply.ok) return offline()
       sendOps(res, 200, { ok: true, mode, ...readAdminBrainOverview(brain) })
       return true

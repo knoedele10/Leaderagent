@@ -54,6 +54,8 @@ class Segment:
     citation_id: str
     conditions: dict[str, str] = field(default_factory=dict)
     decisive_conditions: list[str] = field(default_factory=list)
+    rationale: str = ""
+    conditions_note: str = ""
 
 
 def identifier(value: Any, label: str) -> str:
@@ -186,11 +188,16 @@ def parse_material(raw: str, kind: str, source_id: str = "", leader_id: str = ""
         position = str(entry.get("position", "")).strip().lower()
         if position not in ("", "allow", "deny"):
             raise ValueError("position must be allow or deny when supplied.")
+        rationale = entry.get("rationale", "") if kind == "correction" else ""
+        conditions_note = entry.get("conditions_note", "") if kind == "correction" else ""
+        if not isinstance(rationale, str) or not isinstance(conditions_note, str):
+            raise ValueError("Correction rationale and conditions note must be text.")
         segments.append(Segment(
             title, text, use_source, claimed_leader, role, route, visibility,
             identifier(entry.get("claim_key"), "claim_key"), position, cite,
             {identifier(key, "condition"): redact(value) for key, value in conditions.items()},
             [identifier(key, "condition") for key in decisive if key],
+            redact(rationale)[:1000], redact(conditions_note)[:500],
         ))
         counts["long_term"] += 1
     return Material(kind, sha256(encoded).hexdigest(), segments, counts)

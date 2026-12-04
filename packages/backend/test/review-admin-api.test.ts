@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -79,8 +79,20 @@ test('real review correction waits for a conflict decision before changing the n
 })
 
 test('whisper recovery survives a saved decision; a private amendment stays private', async t => {
-  let hideFirstDecision = true
+  let hideFirstDecision = true, failReceipt = true, hideEmptyAmendment = true
   const { call, brain, leader, employee } = await fixture(t, real => ({ ...real,
+    async receipt(input) {
+      if (input.whisperId && failReceipt) { failReceipt = false; return { ok: false, reason: 'timeout' } }
+      return real.receipt(input)
+    },
+    async ingest(input) {
+      const result = await real.ingest(input)
+      if (hideEmptyAmendment && input.kind === 'correction' && result.ok && !result.value.card_ids.length) {
+        hideEmptyAmendment = false
+        return { ok: false, reason: 'timeout' } // Interrupted after the durable zero-card receipt.
+      }
+      return result
+    },
     async resolveWhisper(input) {
       const result = await real.resolveWhisper(input)
       if (hideFirstDecision && result.ok) {
@@ -97,6 +109,9 @@ test('whisper recovery survives a saved decision; a private amendment stays priv
   assert.ok(id)
   const reviewPath = `/api/review/whispers/${id}`
   const amendment = { action: 'amend', answerText: '交接先查雪豹暗号记录。' }
+  assert.equal((await call(reviewPath, leader, 'POST', { action: 'amend', answerText: '不要预占这次尝试' })).status, 503)
+  assert.equal((await call(reviewPath, leader, 'POST', { action: 'amend', answerText: '。' })).status, 503)
+  assert.equal((await call(reviewPath, leader, 'POST', { action: 'later' })).body.status, 'deferred')
   assert.equal((await call(reviewPath, leader, 'POST', amendment)).status, 503)
   assert.equal((await call('/api/review/whispers', employee)).status, 403)
   assert.ok((await call('/api/review/whispers', leader)).body.items.some((item: { id: string }) => item.id === id))
@@ -109,8 +124,33 @@ test('whisper recovery survives a saved decision; a private amendment stays priv
   assert.match(priv.value.prompt, /雪豹暗号/)
 })
 
+test('zero-card queue corrections can be revised; notes and conditions are kept separately from the answer', async t => {
+  const { ask, call, employee, leader, brain } = await fixture(t)
+  const run = await ask('review-zero', '交接时怎么确认签收？')
+  await call(`/api/answers/${run.answer.id}/feedback`, employee, 'POST', { reason: '需要补条件' })
+  const path = `/api/review/queue/${run.answer.id}`
+  const zero = await call(path, leader, 'POST', { action: 'correct', correctedConclusion: '。' })
+  assert.equal(zero.status, 409)
+  const submitted = await call(path, leader, 'POST', { action: 'correct', correctedConclusion: '先核对交接签收清单。',
+    rationale: '参考原表，手机号 13800138000 不进入公开答复。',
+    conditionsNote: '线上；已经开课，课程类型：暑期班，学员类型：新生。',
+  })
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.body))
+  const ledger = JSON.parse(await readFile(join(brain.brainDir!, 'state', 'brain.json'), 'utf8'))
+  const entry = Object.values(ledger.managed).find((v: any) => v.card?.statement.includes('交接签收清单')) as any
+  assert.deepEqual(entry.card.conditions, { format: 'online', courseType: '暑期班', learnerGroup: '新生' })
+  assert.ok(!entry.card.decisive_conditions.includes('refundStage'))
+  assert.match(entry.card.boundary_note, /已经开课/)
+  assert.doesNotMatch(entry.card.statement, /参考原表/)
+  assert.match(entry.provenance[0].rationale, /手机已脱敏/)
+  assert.match(entry.provenance[0].conditions_note, /已经开课/)
+})
+
 test('admin handles multipart, cannot attest leader identity, and resets credentials with revocation', async t => {
   const { call, employee, admin } = await fixture(t)
+  for (const [name, content] of [['fake.pdf', '文字'], ['binary.txt', '\u0000binary']]) {
+    assert.equal((await call('/api/admin/materials', admin, 'POST', { name, content, kind: 'auto' })).status, 400)
+  }
   const form = new FormData()
   form.append('file', new Blob(['交接通常先确认岗位责任人。']), 'meeting.txt')
   form.append('kind', 'meeting')

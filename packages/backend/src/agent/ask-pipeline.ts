@@ -1,11 +1,14 @@
+import { randomUUID } from 'node:crypto'
 import type { KnowledgeDecisionTrace, RunAnswer, TracePhase, TurnRole } from '@leader/shared'
 import type { BrainBridge } from '../brain-bridge/index.js'
 import type { KnowledgeConditions, KnowledgePort, KnowledgeRetrieveResult, ViewerContext } from '../knowledge-adapter/port.js'
+import { replyToSocialTurn } from './ask-conversation.js'
+import { emitChunkedText } from './ask-draft.js'
 import { answerWithBrain, MAX_BRAIN_CLARIFY_ROUNDS } from './brain-answer.js'
 import { executeLegacyAsk } from './ask-legacy.js'
 import { getBusinessRecordId, lookupBusinessRecord, type BusinessRecordPort } from './business-records.js'
 import type { ModelGateway } from './model-gateway.js'
-import { analyzeTurn, isSameTaskFollowUp } from './understand.js'
+import { analyzeTurn, isSameTaskFollowUp, isTopicReset } from './understand.js'
 
 export interface AskPipelineInput {
   viewer: ViewerContext
@@ -54,6 +57,19 @@ export async function executeAskPipeline(input: AskPipelineInput): Promise<AskPi
 
   ensureNotAborted()
   await input.onTrace('retrieving')
+  if (understanding.socialIntent) return replyToSocialTurn(input, understanding.socialIntent)
+  if (understanding.isContextlessOpening) {
+    const keepPending = Boolean(prior?.pendingQuestion && !isTopicReset(currentQuestion))
+    const conclusion = keepPending ? '刚才那件事还差一点信息，你可以接着补充。' : '你想问的是什么事？'
+    const answer: RunAnswer = { id: `ans_${randomUUID()}`, kind: 'needs_more_info', conclusion, steps: [],
+      confidence: 'low', citations: [], riskFlags: [], pendingLeaderConfirm: false }
+    await input.onTrace('gating')
+    await input.onTrace('composing')
+    await emitChunkedText(conclusion, input.onDelta, input.signal)
+    // An aside doesn't consume or clear a pending clarification, unless the user explicitly changes topic.
+    return { answer, finalText: conclusion, nextConditions: keepPending ? { ...prior } : {},
+      nextClarifyRounds: keepPending ? input.previousClarifyRounds ?? 0 : 0 }
+  }
   const retrievalStart = performance.now()
   const realtimeKind = understanding.realtimeKind
   const recordId = realtimeKind && getBusinessRecordId(currentQuestion, realtimeKind)
@@ -70,7 +86,7 @@ export async function executeAskPipeline(input: AskPipelineInput): Promise<AskPi
     && /^(?:(?:家长|学员).{0,4})?(?:退款|退费)[，,\s]*(?:怎么办|怎么处理|怎么弄)?[？?。]*$/.test(currentQuestion)
 
   let retrieval: KnowledgeRetrieveResult
-  if (needsRefundTask || understanding.intent === 'social' || understanding.intent === 'realtime_record') {
+  if (needsRefundTask || understanding.intent === 'realtime_record') {
     retrieval = { citations: [], documents: [], memories: [], matchStatus: 'no_match' }
   } else {
     const conditions = { ...understanding.conditions }
@@ -100,7 +116,7 @@ export async function executeAskPipeline(input: AskPipelineInput): Promise<AskPi
     if (brain?.ok) {
       return answerWithBrain({
         run: input, brain: brain.value, knowledge: evidence, understanding,
-        query: effectiveQuery, rounds: activeClarifyRounds, retrievalMs,
+        query: effectiveQuery, relatedQuestion, rounds: activeClarifyRounds, retrievalMs,
       })
     }
     retrieval = evidence

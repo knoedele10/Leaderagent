@@ -1,24 +1,12 @@
 import type { ModelCatalogResponse, ModelDescriptor } from '@leader/shared'
-import { createThinkTagStreamFilter, extractJsonObject } from './model-codec.js'
-import { sendModel } from './model-transport.js'
-import { isLocalEndpointUrl, loadModelGatewayConfig, LOCAL_FALLBACK_MODEL_ID, LOCAL_MODELS_CACHE_MS } from './model-config.js'
+import { extractJsonObject, stripThinkingBlocks } from './model-codec.js'
+import { readModelStream } from './model-stream.js'
+import { ModelHttpError, normalizeChatCompletionsEndpoint, normalizeModelsEndpoint, readResponseTextBounded, sendModel, shortReplySettings, type ModelTransport } from './model-transport.js'
+import { canUseSavedCloudChat, isLocalEndpointUrl, loadModelGatewayConfig, LOCAL_FALLBACK_MODEL_ID, LOCAL_MODELS_CACHE_MS } from './model-config.js'
 import type { ModelGateway, ModelGatewayConfig, JsonCompletionParams, TextStreamParams } from './model-config.js'
 export { createThinkTagStreamFilter, extractJsonObject, stripThinkingBlocks } from './model-codec.js'
 export { loadModelGatewayConfig, LOCAL_FALLBACK_MODEL_ID } from './model-config.js'
 export type { ModelGateway, ModelGatewayConfig, JsonCompletionParams, TextStreamParams } from './model-config.js'
-
-function normalizeChatCompletionsEndpoint(baseUrl: string): string {
-  const cleaned = baseUrl.replace(/\/+$/, '')
-  return cleaned.endsWith('/chat/completions') ? cleaned : `${cleaned}/chat/completions`
-}
-
-function normalizeModelsEndpoint(baseUrl: string): string {
-  const cleaned = baseUrl.replace(/\/+$/, '')
-  if (cleaned.endsWith('/chat/completions')) {
-    return `${cleaned.slice(0, -'/chat/completions'.length)}/models`
-  }
-  return `${cleaned}/models`
-}
 
 function isEmbeddingOrRerankModel(modelId: string): boolean {
   return /embed|bge-|rerank/i.test(modelId)
@@ -30,6 +18,7 @@ function supportsImageModel(modelId: string): boolean {
 
 export function createModelGateway(
   overridesOrResolver?: Partial<ModelGatewayConfig> | (() => ModelGatewayConfig),
+  transport: ModelTransport = sendModel,
 ): ModelGateway {
   const staticConfig = typeof overridesOrResolver === 'function' ? undefined : loadModelGatewayConfig(overridesOrResolver)
   let cachedLocalModels: { url: string; fetchedAt: number; models: ModelDescriptor[] } | null = null
@@ -52,10 +41,9 @@ export function createModelGateway(
   }
 
   const resolveRequestModel = (config: ModelGatewayConfig, requestedModelId?: string): string => {
-    if (requestedModelId && requestedModelId !== LOCAL_FALLBACK_MODEL_ID) {
-      return requestedModelId
-    }
-    return config.modelId === LOCAL_FALLBACK_MODEL_ID ? 'qwen2.5:7b' : config.modelId
+    if (isLocalEndpointUrl(config.baseUrl) && requestedModelId && requestedModelId !== LOCAL_FALLBACK_MODEL_ID) return requestedModelId
+    // A cloud catalog exposes only the currently configured model, even after a concurrent settings change.
+    return config.modelId
   }
 
   const discoverLocalModels = async (config: ModelGatewayConfig, localEndpoint: boolean): Promise<ModelDescriptor[]> => {
@@ -66,13 +54,15 @@ export function createModelGateway(
     }
 
     try {
-      const res = await sendModel(normalizeModelsEndpoint(config.baseUrl), {
+      const res = await transport(normalizeModelsEndpoint(config.baseUrl), {
         method: 'GET', headers: config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {},
         signal: AbortSignal.timeout(1500),
       }, true)
-      if (!res.ok) return cachedLocalModels?.url === config.baseUrl ? cachedLocalModels.models : []
-
-      const payload = (await res.json()) as { data?: Array<{ id?: string }> }
+      if (!res.ok) {
+        await res.body?.cancel()
+        return cachedLocalModels?.url === config.baseUrl ? cachedLocalModels.models : []
+      }
+      const payload = JSON.parse(await readResponseTextBounded(res, 256 * 1024)) as { data?: Array<{ id?: string }> }
       const discovered: ModelDescriptor[] = []
       const seen = new Set<string>()
       for (const entry of payload.data ?? []) {
@@ -96,10 +86,42 @@ export function createModelGateway(
     }
   }
 
+  async function requestJson<T>(params: JsonCompletionParams, target: ReturnType<typeof state>): Promise<T | null> {
+    const { config, localEndpoint, remoteConfigured } = target
+    if (!remoteConfigured || !config.baseUrl || (params.localOnly && !localEndpoint)) return null
+
+    const targetModel = resolveRequestModel(config, params.modelId)
+    const effectiveSystem = /qwen3/i.test(targetModel) ? `${params.systemPrompt}\n/no_think` : params.systemPrompt
+    const url = normalizeChatCompletionsEndpoint(config.baseUrl)
+    const sendRequest = (useResponseFormat: boolean) => {
+      const body = {
+        model: targetModel,
+        temperature: 0.1,
+        stream: false,
+        ...(useResponseFormat ? { response_format: { type: 'json_object' } } : {}),
+        messages: [{ role: 'system', content: effectiveSystem }, { role: 'user', content: params.userPrompt }],
+      }
+      return transport(url, { method: 'POST', headers: buildHeaders(config), body: JSON.stringify(body), signal: params.signal }, localEndpoint)
+    }
+
+    let response = await sendRequest(true)
+    if (response.status === 400) {
+      await response.body?.cancel()
+      response = await sendRequest(false)
+    }
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new ModelHttpError(response.status)
+    }
+    const data = JSON.parse(await readResponseTextBounded(response, 512 * 1024)) as { choices?: Array<{ message?: { content?: unknown } }> } | null
+    const content = data?.choices?.[0]?.message?.content
+    return typeof content === 'string' ? extractJsonObject<T>(content) : null
+  }
+
   return {
     canUseLocalModel() {
-      const { config, localEndpoint } = state()
-      return localEndpoint && /^https?:\/\//i.test(config.baseUrl ?? '')
+      const { config, localEndpoint, remoteConfigured } = state()
+      return localEndpoint && remoteConfigured && /^https?:\/\//i.test(config.baseUrl ?? '')
     },
     isRemoteConfigured(): boolean {
       return state().remoteConfigured
@@ -116,7 +138,7 @@ export function createModelGateway(
           for (const item of discovered) {
             if (!seen.has(item.id)) {
               seen.add(item.id)
-              models.push(item)
+              models.push(item.id === config.modelId ? { ...item, label: config.modelLabel, supportsImage: config.supportsImage } : item)
             }
           }
         }
@@ -149,54 +171,32 @@ export function createModelGateway(
       }
     },
 
-    async completeJson<T>(params: JsonCompletionParams): Promise<T | null> {
-      const { config, localEndpoint, remoteConfigured } = state()
-      if (!remoteConfigured || !config.baseUrl) {
-        return null
-      }
+    completeJson<T>(params: JsonCompletionParams): Promise<T | null> {
+      return requestJson<T>(params, state())
+    },
 
-      const targetModel = resolveRequestModel(config, params.modelId)
-      const effectiveSystem = /qwen3/i.test(targetModel)
-        ? `${params.systemPrompt}\n/no_think`
-        : params.systemPrompt
-
-      const sendRequest = async (useResponseFormat: boolean) => {
-        const bodyObj: Record<string, unknown> = {
-          model: targetModel,
-          temperature: 0.1,
-          stream: false,
-          messages: [
-            { role: 'system', content: effectiveSystem },
-            { role: 'user', content: params.userPrompt },
-          ],
-        }
-        if (useResponseFormat) {
-          bodyObj.response_format = { type: 'json_object' }
-        }
-        return sendModel(normalizeChatCompletionsEndpoint(config.baseUrl!), {
-          method: 'POST', headers: buildHeaders(config), body: JSON.stringify(bodyObj), signal: params.signal,
-        }, localEndpoint)
-      }
-
-      let response = await sendRequest(true)
-      if (response.status === 400) {
-        response = await sendRequest(false)
-      }
-
+    async completeCloudText(params) {
+      // Authorize and send using the same snapshot: settings hot reload must not redirect a Brain payload.
+      const { config } = state()
+      if (!config.baseUrl || !canUseSavedCloudChat(config)) return null
+      const url = normalizeChatCompletionsEndpoint(config.baseUrl)
+      const response = await transport(url, { method: 'POST', headers: buildHeaders(config), signal: params.signal,
+        body: JSON.stringify({ model: config.modelId, stream: false, max_tokens: 600, temperature: 0.3, ...shortReplySettings(url),
+          messages: [{ role: 'system', content: /qwen3/i.test(config.modelId) ? `${params.systemPrompt}\n/no_think` : params.systemPrompt },
+            { role: 'user', content: params.userPrompt }] }),
+      }, false)
       if (!response.ok) {
-        throw new Error(`Model JSON request failed with HTTP ${response.status}`)
+        await response.body?.cancel().catch(() => {})
+        throw new ModelHttpError(response.status)
       }
-
-      const data = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string | null } }>
-      }
-      const content = data.choices?.[0]?.message?.content ?? ''
-      return extractJsonObject<T>(content)
+      const data = JSON.parse(await readResponseTextBounded(response, 512 * 1024)) as { choices?: Array<{ message?: { content?: unknown } }> }
+      const content = data?.choices?.[0]?.message?.content
+      return typeof content === 'string' ? stripThinkingBlocks(content) : ''
     },
 
     async streamText(params: TextStreamParams): Promise<string | null> {
       const { config, localEndpoint, remoteConfigured } = state()
-      if (!remoteConfigured || !config.baseUrl) {
+      if (!remoteConfigured || !config.baseUrl || (params.localOnly && !localEndpoint)) {
         return null
       }
 
@@ -205,7 +205,7 @@ export function createModelGateway(
         ? `${params.systemPrompt}\n/no_think`
         : params.systemPrompt
 
-      const response = await sendModel(normalizeChatCompletionsEndpoint(config.baseUrl), {
+      const response = await transport(normalizeChatCompletionsEndpoint(config.baseUrl), {
         method: 'POST',
         headers: buildHeaders(config),
         body: JSON.stringify({
@@ -220,79 +220,7 @@ export function createModelGateway(
         signal: params.signal,
       }, localEndpoint)
 
-      if (!response.ok || !response.body) {
-        throw new Error(`Model stream request failed with HTTP ${response.status}`)
-      }
-
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      const thinkFilter = createThinkTagStreamFilter()
-      let buffer = ''
-      let fullText = ''
-
-      const emitFiltered = async (rawPiece: string) => {
-        const visible = thinkFilter.push(rawPiece)
-        if (visible) {
-          fullText += visible
-          await params.onDelta(visible)
-        }
-      }
-
-      const handleDataLine = async (rawLine: string): Promise<'done' | 'continue'> => {
-        if (!rawLine.startsWith('data:')) return 'continue'
-        const payloadStr = rawLine.slice(5).trim()
-        if (payloadStr === '[DONE]') {
-          return 'done'
-        }
-        if (payloadStr) {
-          try {
-            const parsed = JSON.parse(payloadStr) as {
-              choices?: Array<{ delta?: { content?: string } }>
-            }
-            const piece = parsed.choices?.[0]?.delta?.content
-            if (piece) {
-              await emitFiltered(piece)
-            }
-          } catch {
-            // ignore malformed keep-alive fragments
-          }
-        }
-        return 'continue'
-      }
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-
-        buffer += decoder.decode(value, { stream: true })
-        let lineEnd = buffer.indexOf('\n')
-        while (lineEnd !== -1) {
-          const rawLine = buffer.slice(0, lineEnd).trim()
-          buffer = buffer.slice(lineEnd + 1)
-          const status = await handleDataLine(rawLine)
-          if (status === 'done') {
-            const tail = thinkFilter.flush()
-            if (tail) {
-              fullText += tail
-              await params.onDelta(tail)
-            }
-            return fullText
-          }
-          lineEnd = buffer.indexOf('\n')
-        }
-      }
-
-      const trailing = decoder.decode().trim()
-      if (trailing) {
-        await handleDataLine(trailing)
-      }
-      const tail = thinkFilter.flush()
-      if (tail) {
-        fullText += tail
-        await params.onDelta(tail)
-      }
-
-      return fullText
+      return readModelStream(response, params.onDelta)
     },
   }
 }

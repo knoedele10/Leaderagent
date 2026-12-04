@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { createArtifactLoader } from './artifact-loader.js'
 import { createStdioClient } from './stdio-client.js'
 import { createVectorRefresh } from './vector-refresh.js'
+import { queueBrainWrite } from './write-queue.js'
 import { isBrainQuery, isRecord, isStringArray, isWhisper, validDecision } from './types.js'
 import type { BrainBridge, BrainPublish, BrainReceipt, BrainReply } from './types.js'
 
@@ -36,12 +37,16 @@ export function createBrainBridge(options: {
     writeTimeoutMs: options.writeTimeoutMs ?? 45_000,
   }
   const send = createStdioClient(settings)
+  const sendWrite = createStdioClient({ ...settings, maxConcurrent: 1 })
   const background = createStdioClient({ ...settings, maxConcurrent: 1, writeTimeoutMs: 90_000 })
   const refresh = enabled && (options.refreshEmbeddings ?? (!process.env.NODE_TEST_CONTEXT
     && process.env.WORKBENCH_BRAIN_EMBED_REFRESH !== 'disabled'))
-    ? createVectorRefresh(signal => background({ action: 'refresh_embeddings', brain_dir: brainDir }, signal)) : undefined
+    ? createVectorRefresh(signal => queueBrainWrite(brainDir, async () => signal.aborted
+      ? { ok: false, reason: 'aborted' } : background({ action: 'refresh_embeddings', brain_dir: brainDir }, signal))) : undefined
   const call = (body: Record<string, unknown>, signal?: AbortSignal): Promise<BrainReply<unknown>> =>
     enabled ? send({ ...body, brain_dir: brainDir }, signal) : Promise.resolve(disabled)
+  const write = (body: Record<string, unknown>): Promise<BrainReply<unknown>> => enabled
+    ? queueBrainWrite(brainDir, () => sendWrite({ ...body, brain_dir: brainDir })) : Promise.resolve(disabled)
   return {
     enabled,
     brainDir,
@@ -80,7 +85,7 @@ export function createBrainBridge(options: {
     async ingest({ kind, text, sourceId, leaderId, requestId }) {
       if (!enabled) return disabled
       if (!text.trim() || Buffer.byteLength(text, 'utf8') > MAX_MATERIAL_BYTES) return { ok: false, reason: 'rejected' }
-      const res = await call({ action: 'ingest', text, kind, source_id: sourceId,
+      const res = await write({ action: 'ingest', text, kind, source_id: sourceId,
         leader_id: leaderId, request_id: requestId })
       if (!res.ok) return res
       const result = publish(res.value)
@@ -97,7 +102,7 @@ export function createBrainBridge(options: {
       return { ok: true, value: body.whispers }
     },
     async resolveWhisper({ whisperId, decision, leaderId, note }) {
-      const res = await call({ action: 'resolve_whisper', whisper_id: whisperId, decision, leader_id: leaderId, note })
+      const res = await write({ action: 'resolve_whisper', whisper_id: whisperId, decision, leader_id: leaderId, note })
       if (!res.ok) return res
       const body = res.value
       if (!isRecord(body) || body.ok !== true || !isRecord(body.decision) || typeof body.decision.card_id !== 'string') {
@@ -106,15 +111,15 @@ export function createBrainBridge(options: {
       refresh?.schedule()
       return { ok: true, value: { cardId: body.decision.card_id } }
     },
-    async compile() {
-      const res = await call({ action: 'compile' })
+    async compile(input = {}) {
+      const res = await write({ action: 'compile', mode: input.mode ?? 'rule' })
       if (!res.ok) return res
       if (!isRecord(res.value) || res.value.ok !== true) return invalid
       refresh?.schedule()
       return { ok: true, value: true }
     },
     async build(input = {}) {
-      const res = await call({
+      const res = await write({
         action: 'build',
         out_dir: brainDir,
         ...(input.dbPath ? { db_path: input.dbPath } : {}),

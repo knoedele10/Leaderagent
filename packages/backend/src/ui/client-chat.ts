@@ -13,6 +13,9 @@ export function mountChat({ api, user, signal, dialogs }) {
   const ctx = { api, user, signal, dialogs };
   const input = q('question'), send = q('send'), turns = q('turns'), list = q('conversation-list');
   const title = q('conversation-title'), trace = q('trace'), status = q('chat-status');
+  const model = q('chat-model'), modelField = q('chat-model-field');
+  modelField.hidden = true; model.replaceChildren();
+  let modelLoad = 0, catalogKey;
   const admin = user.role === 'admin';
   let current, details, conversationRows = [], generation = 0, closeWatch = () => {}, pending, busy = false;
   let composerError = false;
@@ -21,7 +24,7 @@ export function mountChat({ api, user, signal, dialogs }) {
     status.textContent = text || ''; status.classList.toggle('error', error);
   }
   function setBusy(value) {
-    busy = value; send.disabled = value; input.readOnly = value;
+    busy = value; send.disabled = value; input.readOnly = value; model.disabled = value;
   }
   function renderTrace(snapshot) {
     trace.hidden = !admin || !snapshot?.trace?.length;
@@ -43,19 +46,39 @@ export function mountChat({ api, user, signal, dialogs }) {
     if (signal.aborted) return;
     conversationRows = (data.conversations || []).filter(row => row.mode === 'ask'); renderList();
   }
+  async function loadModels(invalidateOnError = false) {
+    const epoch = ++modelLoad;
+    try {
+      const catalog = await api('/api/workbench/models');
+      if (signal.aborted || epoch !== modelLoad) return;
+      const options = Array.isArray(catalog.models) ? catalog.models : [];
+      const key = JSON.stringify(options.map(item => [item.id, item.label]));
+      const selected = options.find(item => item.id === model.value) || options.find(item => item.id === catalog.defaultModelId) || options[0];
+      if (key !== catalogKey) {
+        model.replaceChildren(...options.map(item => { const option = node('option', item.label || item.id); option.value = item.id; return option; }));
+        catalogKey = key;
+      }
+      if (model.value !== (selected?.id || '')) model.value = selected?.id || '';
+      modelField.hidden = !options.length;
+    } catch {
+      if (invalidateOnError && epoch === modelLoad && !signal.aborted) {
+        catalogKey = undefined; model.value = ''; modelField.hidden = true;
+      }
+    }
+  }
   async function copy(text, anchor) {
     try { await navigator.clipboard.writeText(text); anchor.textContent = '已复制'; }
     catch { notice('无法访问剪贴板，可选中答复文本手动复制。', true); }
   }
   function updateTurn(view, snapshot) {
-    const { article, content, meta, extras, traceBox } = view;
+    const { article, content, meta, clarifyBar, extras, traceBox } = view;
     content.textContent = snapshot.text || (snapshot.status === 'running' ? '正在准备答复…' : '');
     content.classList.toggle('streaming', snapshot.status === 'running');
     article.setAttribute('aria-busy', String(snapshot.status === 'running'));
     const traceKey = (snapshot.status || '') + ':' + (snapshot.trace?.length || 0) + ':' + (snapshot.modelId || '') + ':' + (snapshot.answer?.id || '');
     if (admin && view.traceKey !== traceKey) { view.traceKey = traceKey; attachTurnTrace(traceBox, snapshot, ctx); }
     if (snapshot.status === 'running') return;
-    meta.replaceChildren(); extras.replaceChildren();
+    meta.replaceChildren(); extras.replaceChildren(); clarifyBar.replaceChildren(); clarifyBar.hidden = true;
     if (snapshot.status === 'failed') {
       meta.append(badge('生成失败', 'danger'));
       extras.append(node('p', snapshot.error?.message || '本次回答没有完成。', 'error'),
@@ -64,10 +87,18 @@ export function mountChat({ api, user, signal, dialogs }) {
     }
     const answer = snapshot.answer;
     if (!answer) return;
-    const label = confidenceLabels[answer.confidence]; if (label) meta.append(badge(...label));
+    const justClarifying = answer.kind === 'needs_more_info' && !answer.pendingLeaderConfirm
+      && !answer.riskFlags?.length && !answer.citations?.length;
+    const label = answer.kind === 'conversation' || justClarifying ? null : confidenceLabels[answer.confidence];
+    if (label) meta.append(badge(...label));
     if (answer.pendingLeaderConfirm) meta.append(badge('待领导确认', 'danger'));
     for (const option of answer.clarifications || []) {
-      if (option.fill) extras.append(button(option.label || '补充信息', () => void submit(option.fill)));
+      if (!option.fill) continue;
+      clarifyBar.append(button(option.label || '补充信息', () => {
+        if (/[：:]\s*$/u.test(option.fill)) { input.value = option.fill; input.focus(); }
+        else void submit(option.fill);
+      }));
+      clarifyBar.hidden = false;
     }
     for (const cite of answer.citations || []) {
       if (cite.visibility !== 'private' || user.role === 'leader') {
@@ -91,9 +122,11 @@ export function mountChat({ api, user, signal, dialogs }) {
       const article = node('article', null, 'turn'); article.dataset.role = turn.role;
       const label = node('p', turn.role === 'twin' ? 'Leader 分身' : '你', 'turn-label');
       const meta = node('div', null, 'turn-status'), content = node('p', turn.content, 'turn-text');
-      const extras = actionbar(), traceBox = node('div');
-      article.append(label, meta, content, extras, traceBox); turns.append(article);
-      const view = { article, content, meta, extras, traceBox }; views.set(turn.id, view);
+      const clarifyBar = actionbar(), extras = actionbar(), traceBox = node('div');
+      clarifyBar.hidden = true;
+      clarifyBar.setAttribute('role', 'group'); clarifyBar.setAttribute('aria-label', '补充问题');
+      article.append(label, meta, content, clarifyBar, extras, traceBox); turns.append(article);
+      const view = { article, content, meta, clarifyBar, extras, traceBox }; views.set(turn.id, view);
       if (turn.run) updateTurn(view, turn.run);
     }
     renderTrace([...details.turns].reverse().find(turn => turn.run)?.run);
@@ -114,7 +147,7 @@ export function mountChat({ api, user, signal, dialogs }) {
       },
       stalled(message) {
         if (epoch !== generation || signal.aborted) return;
-        setStatus(message, true);
+        setBusy(false); setStatus(message, true);
         status.append(document.createTextNode(' '), button('查看运行状态', () => void open(current)));
       },
     });
@@ -148,14 +181,16 @@ export function mountChat({ api, user, signal, dialogs }) {
   async function submit(value) {
     const text = String(value).trim();
     if (!text || !current || busy || signal.aborted) return;
-    const id = current, epoch = generation;
-    const op = pending?.id === id && pending?.text === text ? pending : { id, text, key: crypto.randomUUID() };
+    const id = current, epoch = generation, modelId = modelField.hidden ? '' : model.value;
+    const op = pending?.id === id && pending?.text === text && pending?.modelId === modelId
+      ? pending : { id, text, modelId, key: crypto.randomUUID() };
     pending = op; input.value = text; setBusy(true); setStatus('正在发送…'); composerError = false;
     try {
-      await api(segment(id) + '/messages', { body: { requestId: op.key, content: text } });
+      await api(segment(id) + '/messages', { body: { requestId: op.key, content: text, ...(op.modelId ? { modelId: op.modelId } : {}) } });
       if (signal.aborted || epoch !== generation) return;
       pending = undefined; input.value = ''; await open(id);
     } catch (error) {
+      if (op.modelId && error.status === 400 && !signal.aborted && epoch === generation) await loadModels(true);
       if (!signal.aborted && epoch === generation) { composerError = true; setBusy(false); setStatus(error.message, true); }
     }
   }
@@ -169,6 +204,7 @@ export function mountChat({ api, user, signal, dialogs }) {
       if (!signal.aborted && epoch === generation) { setBusy(false); setStatus(error.message, true); }
     }
   }
+  document.addEventListener('leader-models-changed', () => void loadModels(), { signal });
   q('new-conversation').addEventListener('click', () => void create(), { signal });
   q('history-toggle').addEventListener('click', event => {
     const element = event.currentTarget;
@@ -183,8 +219,9 @@ export function mountChat({ api, user, signal, dialogs }) {
     generation++; closeWatch(); pending = undefined; views.clear(); input.value = ''; setBusy(false); renderTrace(null);
     turns.replaceChildren(); list.replaceChildren(); setStatus('');
   }, { once: true });
-  return { async initialize() {
+  return { refreshModels: () => loadModels(), async initialize() {
     list.replaceChildren(node('p', '正在加载会话…', 'muted'));
+    void loadModels();
     try { await loadList(); if (conversationRows.length) await open(conversationRows[0].id); else await create(); }
     catch (error) { if (!signal.aborted) list.replaceChildren(node('p', error.message, 'error'), button('重载会话', () => void this.initialize())); }
   } };

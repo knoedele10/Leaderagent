@@ -44,6 +44,7 @@ export function settingsSection({ api, signal }) {
     actionbar(saveBtn, testBtn, resetBtn));
   const card = item('对话大模型 API 设置', statusBar,
     node('p', '配置当前工作台的对话模型接口，保存后免重启热生效。Embedding 向量与本地认知蒸馏固定使用本机 Ollama (bge-m3)。', 'muted'),
+    node('p', '保存 HTTPS 云端接口会启用云端回复。寒暄仅发送类型，开放式追问只发送脱敏后的本轮问题；Brain 润色另附公开已核验答复，引用原文用占位符代替。脱敏可能漏掉敏感信息，请勿填写秘密或个人敏感信息。', 'muted'),
     form, testResult);
   wrap.append(card);
 
@@ -53,22 +54,27 @@ export function settingsSection({ api, signal }) {
     currentData = view;
     statusBar.replaceChildren(
       badge(SOURCE_TEXT[view.source] || view.source, view.source === 'override' ? 'good' : null),
-      badge(view.remoteConfigured ? '对话接口已连通就绪' : '规则兜底模式', view.remoteConfigured ? 'good' : 'caution'),
+      badge(view.remoteConfigured ? '对话接口已配置' : '规则兜底模式', view.remoteConfigured ? 'good' : 'caution'),
       badge(view.hasApiKey ? '密钥：' + view.apiKeyMask : '未配置密钥')
     );
+    if (view.cloudChatEnabled) statusBar.append(badge('Brain 云端回复已启用', 'caution'));
     fProvider.input.value = view.provider || 'ollama';
     fUrl.input.value = view.baseUrl || '';
     fKey.input.value = ''; clearChk.checked = false;
-    fKey.input.placeholder = view.hasApiKey ? '已保存 ' + view.apiKeyMask + '（留空不变）' : '本地地址可留空，远程接口请填 sk-...';
+    fKey.input.placeholder = view.source === 'env' && view.hasApiKey
+      ? '读取环境变量密钥；保存独立配置请填写 API Key'
+      : view.hasApiKey ? '已保存 ' + view.apiKeyMask + '（留空不变）' : '本地地址可留空，远程接口请填 sk-...';
     fModel.input.value = view.modelId || '';
-    fLabel.input.value = view.modelLabel || '';
+    fLabel.input.placeholder = view.modelLabelIsDefault ? view.modelLabel || '' : '';
+    fLabel.input.value = view.modelLabelIsDefault ? '' : view.modelLabel || '';
     imgChk.checked = Boolean(view.supportsImage);
     syncVisibility();
   }
 
   function syncVisibility() {
     const fb = fProvider.input.value === 'fallback';
-    fUrl.wrap.hidden = fb; fKey.wrap.hidden = fb; clearWrap.hidden = fb; imgWrap.hidden = fb;
+    fUrl.wrap.hidden = fb; fUrl.input.disabled = fb;
+    fKey.wrap.hidden = fb; clearWrap.hidden = fb; imgWrap.hidden = fb;
   }
 
   function payload() {
@@ -89,6 +95,10 @@ export function settingsSection({ api, signal }) {
     const presetModels = new Set(Object.values(PRESETS).map(p => p.model));
     if (next && (!fUrl.input.value.trim() || presetUrls.has(fUrl.input.value.trim()))) fUrl.input.value = next.url;
     if (next && (!fModel.input.value.trim() || presetModels.has(fModel.input.value.trim()))) fModel.input.value = next.model;
+    if (currentData?.provider !== fProvider.input.value && currentData?.modelLabelIsDefault) {
+      if (fLabel.input.value === currentData.modelLabel) fLabel.input.value = '';
+      fLabel.input.placeholder = '';
+    }
     syncVisibility();
   }, { signal });
 
@@ -98,8 +108,16 @@ export function settingsSection({ api, signal }) {
     try {
       const res = await api('/api/admin/settings/model/test', { body: payload() });
       if (signal.aborted) return;
-      testResult.replaceChildren(actionbar(badge(res.ok ? '测试通过' : '测试失败', res.ok ? 'good' : 'danger'),
-        node('span', res.message)));
+      const checks = actionbar();
+      if (typeof res.modelsReachable === 'boolean') {
+        checks.append(badge(res.modelsReachable ? '模型列表可用' : '模型列表不可用', res.modelsReachable ? 'good' : 'caution'));
+      }
+      if (typeof res.chatReachable === 'boolean') {
+        checks.append(badge(res.chatReachable ? '当前模型对话通过' : '当前模型对话失败', res.chatReachable ? 'good' : 'danger'));
+      } else {
+        checks.append(badge(res.ok ? '测试通过' : '测试失败', res.ok ? 'good' : 'danger'));
+      }
+      testResult.replaceChildren(checks, node('p', res.message, 'muted'));
       if (res.models?.length) {
         const picks = actionbar(...res.models.slice(0, 8).map(id => button('选用 ' + id, () => { fModel.input.value = id; }, 'quiet')));
         testResult.append(picks);
@@ -114,7 +132,9 @@ export function settingsSection({ api, signal }) {
     resetBtn.disabled = true; errorBox.hidden = true; testResult.replaceChildren();
     try {
       const next = await api('/api/admin/settings/model', { method: 'DELETE' });
-      if (!signal.aborted) { applyView(next); notice('已恢复默认模型配置。'); }
+      if (!signal.aborted) {
+        applyView(next); document.dispatchEvent(new Event('leader-models-changed')); notice('已恢复默认模型配置。');
+      }
     } catch (err) { if (!signal.aborted) { errorBox.textContent = err.message; errorBox.hidden = false; } }
     finally { resetBtn.disabled = false; }
   }
@@ -123,7 +143,10 @@ export function settingsSection({ api, signal }) {
     event.preventDefault(); errorBox.hidden = true; saveBtn.disabled = true;
     try {
       const next = await api('/api/admin/settings/model', { method: 'PUT', body: payload() });
-      if (!signal.aborted) { applyView(next); testResult.replaceChildren(); notice('对话大模型 API 配置已保存并立即生效！'); }
+      if (!signal.aborted) {
+        applyView(next); testResult.replaceChildren(); document.dispatchEvent(new Event('leader-models-changed'));
+        notice('对话大模型 API 配置已保存并立即生效！');
+      }
     } catch (err) {
       if (!signal.aborted) { errorBox.textContent = err.message; errorBox.hidden = false; }
     } finally { saveBtn.disabled = false; }

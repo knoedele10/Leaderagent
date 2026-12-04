@@ -5,7 +5,7 @@ const clock = String.raw`\d{1,2}\s*[:：]\s*\d{2}(?::\d{2})?|(?:上午|下午|�
 const specifics = new RegExp([
   String.raw`第\s*${count}\s*(?:条(?:款)?|款)|(?:百分之|人民币|[￥¥$])\s*${count}`,
   date, clock,
-  String.raw`${range}\s*(?:%|％|元|块钱|天|小时|分钟|工作日|日内|课时|节课|周内|个月)`,
+  String.raw`${range}\s*(?:%|％|元|块钱|天|(?:个\s*)?(?:小时|课时|课?节课)|分钟|工作日|日内|周内|个月)`,
 ].join('|'), 'gu')
 const campus = /[\p{Script=Han}A-Za-z0-9·-]{1,12}校区/gu
 const toCampus = /^(.*?(?:联系|核对|核实|转到|转至|到|由|在|赴|找|去|从|与|的))(?=.{2,}校区$)/u

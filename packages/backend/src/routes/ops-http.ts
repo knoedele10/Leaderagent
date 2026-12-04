@@ -38,7 +38,7 @@ async function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
 }
 function parseObject(bytes: Buffer): Record<string, unknown> {
   try {
-    const body: unknown = JSON.parse(bytes.toString('utf8'))
+    const body: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
     if (isRecord(body)) return body
   } catch { /* handled below */ }
   return invalid('请求体不是合法的 JSON 对象。')
@@ -47,12 +47,21 @@ export async function readOpsJson(req: IncomingMessage) {
   if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) return invalid('需要 application/json。')
   return parseObject(await readBody(req, 32 * 1024))
 }
+export async function readOptionalOpsJson(req: IncomingMessage) {
+  const bytes = await readBody(req, 32 * 1024)
+  if (!bytes.length) return {}
+  if (req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') return invalid('需要 application/json。')
+  return parseObject(bytes)
+}
 export async function readMaterial(req: IncomingMessage): Promise<Record<string, unknown>> {
   const contentType = req.headers['content-type'] ?? ''
-  const bytes = await readBody(req, MAX_MATERIAL_BYTES + 16 * 1024)
+  const media = contentType.split(';', 1)[0]?.trim().toLowerCase()
+  // JSON control escapes can use six wire bytes for one decoded byte; materialText validates decoded content.
+  const limit = (media === 'application/json' ? 6 : 1) * MAX_MATERIAL_BYTES + 16 * 1024
+  const bytes = await readBody(req, limit)
   if (!bytes.length) return {}
-  if (contentType.toLowerCase().startsWith('application/json')) return parseObject(bytes)
-  if (!contentType.toLowerCase().startsWith('multipart/form-data;')) return invalid('需要 JSON 或 multipart 文件。')
+  if (media === 'application/json') return parseObject(bytes)
+  if (media !== 'multipart/form-data') return invalid('需要 JSON 或 multipart 文件。')
   try {
     const form = await new Response(new Uint8Array(bytes), { headers: { 'Content-Type': contentType } }).formData()
     const file = form.get('file')

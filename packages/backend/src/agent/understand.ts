@@ -3,6 +3,7 @@ import type { KnowledgeConditions, KnowledgePurpose } from '../knowledge-adapter
 
 export type TurnIntent = 'social' | 'realtime_record' | KnowledgePurpose
 export type RealtimeQueryKind = 'schedule_slots' | 'payment_order' | 'refund_status'
+export type SocialIntent = 'greeting' | 'morning' | 'afternoon' | 'evening' | 'presence' | 'thanks' | 'acknowledgment' | 'identity'
 
 export interface UnderstandResult {
   intent: TurnIntent
@@ -11,8 +12,10 @@ export interface UnderstandResult {
   scenario?: string
   task?: string
   realtimeKind?: RealtimeQueryKind
+  socialIntent?: SocialIntent
   topicReset: boolean
   isUnderspecified: boolean
+  isContextlessOpening?: boolean
   conditions: KnowledgeConditions
   riskFlags: RiskFlag[]
 }
@@ -25,8 +28,11 @@ const KNOWN_CAMPUS_PATTERNS: Array<{ pattern: RegExp; canonical: string }> = [
   { pattern: /(广州)?天河(校区|教学点)?/, canonical: '广州天河校区' },
 ]
 
+const VALUE_OBJECTION = /价格(?:太|偏)?高|嫌.{0,3}贵|太贵|贵不贵|有点贵|偏贵|值不值得|真的值得|值不值|性价比|跟同行比|同行对比|和同行比|别[人家].{0,4}便宜|同行.{0,4}便宜|外面.{0,4}便宜|基础.{0,4}差|不敢开口|跟不上|能不能跟上|适不适合|听不懂|没学过|零基础/
+const MONETARY_RISK = /退费|退款|折扣|打折|减免|优惠|返现|报销|收款|转账|付款|赔付|违约金|赠课|送课|特批|砍价|让利|补差|免费送|补偿|私教|免费|退一半|退.{0,4}学费|(?:能|可以|给|再|降|减|少|算|让|优惠|想).{0,4}便宜|便宜\s*(?:点|一点|些|一些|\d+|几[十百千]|多少|吗|行不行|可以吗)/
+
 const SCENARIOS: Array<{ id: string; pattern: RegExp }> = [
-  { id: 'refund', pattern: /退款|退费|退课|(?:(?:剩下|剩余|剩的|没上完).{0,8}(?:钱|费用).{0,6}(?:退|拿回来))/ },
+  { id: 'refund', pattern: /退款|退费|退课|退一半|退.{0,4}学费|(?:(?:剩下|剩余|剩的|没上完).{0,8}(?:钱|费用).{0,6}(?:退|拿回来))/ },
   { id: 'invoice', pattern: /发票|开票|收据|票据|单位报销|公对公报销/ },
   { id: 'agreement', pattern: /电子协议|合同|签约|签署协议/ },
   { id: 'transfer', pattern: /转课|换班|调班|退补差|转班/ },
@@ -38,19 +44,36 @@ const SCENARIOS: Array<{ id: string; pattern: RegExp }> = [
   { id: 'teaching_supervision', pattern: /督导|巡班|红线|黄线|教师考核|老师.{0,3}迟到/ },
   { id: 'training', pattern: /新人培养|新人自学|导师陪练|新员工.{0,6}(?:培训|入职)/ },
   { id: 'inventory', pattern: /仓库|库房|教具|物资|盘点/ },
-  { id: 'family_communication', pattern: /家长沟通|家长建联|沟通话术|异议处理/ },
+  { id: 'family_communication', pattern: new RegExp(`家长沟通|家长建联|沟通话术|异议处理|不敢.{0,4}开口|白花钱|没进步|没效果|稳住情绪|安抚|家长反馈|走神|坐不住|不爱说话|不太说话|群打卡|口语打卡|${VALUE_OBJECTION.source}`) },
   { id: 'course_service', pattern: /班型|课程体系|开班服务|有哪些课程|多少课时|课程报价|口语考核/ },
 ]
 
 const POLICY_QUESTION = /规范|制度|流程|怎么约|怎么办理|规则|标准|要求|前置|怎么归档|如何归档|保存归档|怎么保存|如何保存|要交什么|需要.{0,8}(?:材料|资料|凭证)|准备.{0,6}(?:材料|资料|凭证)|提交.{0,6}(?:材料|资料|凭证)|材料清单|怎么(?:处理|计算|核算)|如何(?:处理|计算|核算)|能退多少|扣多少|怎么(?:开发票|开票)|提前多久/
 const OFFICIAL_POLICY_PATTERN = /制度|规定|规章|章程|规程|条文|条款|书面依据|报销标准|正式.{0,4}(?:流程|规则|规范)|第\s*[一二三四五六七八九十百\d]+\s*条/
-const CASE_QUESTION = /话术|怎么回|怎么跟.*说|怎么回复|如何回复|怎么安抚|案例|先例|回复模板|写.{0,4}(?:回复|草稿)|拟.{0,4}(?:回复|草稿)/
+const CASE_QUESTION = /话术|怎么回|怎么跟.*说|怎么回复|如何回复|怎么安抚|案例|先例|回复模板|写.{0,4}(?:回复|草稿)|拟.{0,4}(?:回复|草稿)|怎么(?:给家长|跟家长|引导|带动|沟通|建议)/
 const FACT_QUESTION = /有哪些课程|都有哪些班型|课程体系|开班服务|(?:有哪些|列出|包括什么|登记哪些).{0,8}(?:内容|字段|项目|服务)|包含什么|(?:字段|内容|信息).{0,6}(?:有哪些|是什么|有什么)|教具借还登记[？?。]*$|首课家长建联[？?。]*$|督导数据登记字段[？?。]*$/
-const LEGACY_POLICY_TOPIC = /核对|交接|改期|审核|初审|复核|报名|退费|交付|优先级|资源|延期|赠课|送课|优惠|折扣|特批/
+const LEGACY_POLICY_TOPIC = /核对|交接|改期|审核|初审|复核|报名|退费|交付|优先级|资源|延期|赠课|送课|优惠|折扣|特批|补偿|私教|免费/
 const VAGUE_REQUEST = /怎么办|怎么弄|怎么回|怎么说|咋办|咋回|能批吗|能答应吗|可以吗|行不行|不满意|生气|投诉|反悔|出事|卡住|救命/
-const GREETING = /^(你好|您好|嗨|哈喽|在吗|有人吗|早上好|下午好|晚上好|谢谢|感谢|明白|好的|收到|你是谁)[！!。,.，\s]*$/i
+const SOCIAL_INTENTS: ReadonlyMap<string, SocialIntent> = new Map([
+  ['你好', 'greeting'], ['您好', 'greeting'], ['嗨', 'greeting'], ['哈喽', 'greeting'],
+  ['早上好', 'morning'], ['早安', 'morning'], ['下午好', 'afternoon'], ['晚上好', 'evening'],
+  ['在吗', 'presence'], ['有人吗', 'presence'], ['谢谢', 'thanks'], ['谢谢你', 'thanks'], ['感谢', 'thanks'],
+  ['明白', 'acknowledgment'], ['好的', 'acknowledgment'], ['收到', 'acknowledgment'], ['你是谁', 'identity'],
+])
+
+function detectSocialIntent(prompt: string): SocialIntent | undefined {
+  return SOCIAL_INTENTS.get(prompt.trim().replace(/[\p{P}\p{S}\s\uFE0F\u200D]+$/u, ''))
+}
 const TOPIC_RESET = /换个问题|换个话题|另一个(?:家长|学员|订单|校区)|另一笔|另外(?:问|想问)(?:一[个下]|件)?|顺便再问一个别的|先不聊这个/
 const CONDITION_LABEL = /^(?:课程类型|课程类别|班型|学员类型|学员范围|学员类别)[：:]\s*[^，。？?,\s]{1,24}[。]?$/
+const CONTEXTLESS_OPENING = /^(?:我?(?:碰到|遇到|有)(?:个|点|一个|一些)?问题|我?(?:想|要)(?:问(?:你)?(?:一下|一件事|(?:一个|个)?问题)?|请教(?:你)?(?:一下|(?:一个|个)?问题)?)|(?:请|能|可以|能不能|可不可以)?(?:帮|给)我(?:看看|看一下|看下|分析一下|想一下|瞧瞧))(?:吧|吗|么|好吗)?$/u
+
+function isBareOpening(prompt: string): boolean {
+  const text = prompt.normalize('NFKC').replace(/[\p{P}\p{S}\s\uFE0F\u200D]+/gu, '')
+    .replace(/^(?:(?:你好|您好|早上好|早安|下午好|晚上好|嗨|哈喽|在吗|换个问题|换个话题|请问))+/u, '')
+  return (!text && !detectSocialIntent(prompt)) || CONTEXTLESS_OPENING.test(text)
+    || /^(?:我?(?:有个|有件)事想问(?:你)?|(?:能|请|可以)?帮我(?:个|一个)忙|(?:想)?咨询一下)(?:吗|吧)?$/u.test(text)
+}
 
 function detectScenario(prompt: string): string | undefined {
   if (CONDITION_LABEL.test(prompt)) return undefined
@@ -69,7 +92,7 @@ function detectFormat(prompt: string): 'online' | 'offline' | undefined {
   return undefined
 }
 
-function detectCampus(prompt: string): string | undefined {
+export function detectCampus(prompt: string): string | undefined {
   if (/哪个校区|哪一个校区|贵校区|不同校区|各个校区|其他校区/.test(prompt) && !KNOWN_CAMPUS_PATTERNS.some(({ pattern }) => pattern.test(prompt))) {
     return undefined
   }
@@ -99,7 +122,8 @@ function explicitValue(prompt: string, label: RegExp): string | undefined {
 }
 
 export function isSameTaskFollowUp(prompt: string, previous: KnowledgeConditions | undefined): boolean {
-  if ((!previous?.activeQuestion && !previous?.pendingQuestion) || isTopicReset(prompt) || GREETING.test(prompt)) return false
+  if ((!previous?.activeQuestion && !previous?.pendingQuestion) || isTopicReset(prompt) || detectSocialIntent(prompt)
+    || isBareOpening(prompt)) return false
   const previousScenario = previous.scenario
   const explicitScenario = detectScenario(prompt)
   if (previousScenario && explicitScenario && previousScenario !== explicitScenario) return false
@@ -108,6 +132,9 @@ export function isSameTaskFollowUp(prompt: string, previous: KnowledgeConditions
     return true
   }
   if (prompt.length <= 30 && /^(?:是|在|改成|换成|已经|还没|尚未|已开课|未开课|线上|线下|课程(?:类型|类别)|班型|学员(?:类型|范围|类别))/.test(prompt)) {
+    return true
+  }
+  if (previousScenario && explicitScenario === previousScenario && /^(?:家长|对方|客户)(?:还|又|继续|这边|还是|现在)/.test(prompt)) {
     return true
   }
   if (previous.pendingQuestion) {
@@ -137,12 +164,12 @@ function detectRiskFlags(prompt: string, realtimeKind?: RealtimeQueryKind): Risk
   const flags = new Set<RiskFlag>()
   if (
     realtimeKind === 'payment_order' || realtimeKind === 'refund_status' ||
-    /退费|退款|折扣|减免|优惠|返现|报销|收款|转账|付款|价格|单价|赔付|违约金/.test(prompt)
+    MONETARY_RISK.test(prompt)
   ) {
     flags.add('money')
   }
-  if (/辞退|开除|调岗|降薪|晋升|绩效|编制|人事/.test(prompt)) flags.add('personnel')
-  if (/答应|承诺|跟客户说|回复家长|对外发|签字|盖章|签约|保证|赠课|送课|特批|延期/.test(prompt)) {
+  if (/辞退|开除|调岗|降薪|晋升|绩效|编制|人事|教学事故|老师.{0,4}迟到|教师.{0,3}(?:考核|违纪|处分)|(?:教学|教务)(?:红线|黄线)/.test(prompt)) flags.add('personnel')
+  if (/答应|承诺|(?<!怎么|如何|咋)(?:跟客户说|回复家长)|对外发|签字|盖章|签约|保证|赠课|送课|特批|延期/.test(prompt)) {
     flags.add('external_commitment')
   }
   if (/不可逆|作废|注销|永久删除|解约|退费|清退/.test(prompt)) flags.add('irreversible')
@@ -174,11 +201,13 @@ export function analyzeTurn(input: {
     ...(courseType ? { courseType } : {}),
     ...(learnerGroup ? { learnerGroup } : {}),
   }
-  const topicReset = isTopicReset(prompt) || Boolean(input.previousConditions?.activeQuestion && !continuing && !GREETING.test(prompt))
+  const socialIntent = detectSocialIntent(prompt)
+  const topicReset = isTopicReset(prompt) || Boolean(input.previousConditions?.activeQuestion && !continuing && !socialIntent)
   const common = { topicReset, conditions, ...(scenario ? { scenario } : {}), ...(task ? { task } : {}) }
 
-  if (GREETING.test(prompt)) {
-    return { ...common, intent: 'social', purpose: 'mixed', requiresOfficialPolicy: false, isUnderspecified: false, riskFlags: [] }
+  if (socialIntent) {
+    return { ...common, intent: 'social', socialIntent, purpose: 'mixed', requiresOfficialPolicy: false,
+      isUnderspecified: false, riskFlags: [] }
   }
 
   const realtimeKind = detectRealtimeKind(signal, scenario)
@@ -193,9 +222,12 @@ export function analyzeTurn(input: {
   const requiresOfficialPolicy = OFFICIAL_POLICY_PATTERN.test(signal)
   const isFact = FACT_QUESTION.test(prompt) && !POLICY_QUESTION.test(prompt)
   const asksPolicy = POLICY_QUESTION.test(signal) || LEGACY_POLICY_TOPIC.test(signal)
-  const asksCase = CASE_QUESTION.test(signal)
-  const isUnderspecified = !requiresOfficialPolicy && !scenario && !LEGACY_POLICY_TOPIC.test(signal)
-    && (prompt.length <= 20 || VAGUE_REQUEST.test(signal))
+  const isValueObjection = VALUE_OBJECTION.test(signal) && !requiresOfficialPolicy && !MONETARY_RISK.test(signal)
+  const asksCase = CASE_QUESTION.test(signal) || isValueObjection
+  const isContextlessOpening = isBareOpening(prompt)
+  const isVagueStuck = !scenario && prompt.length <= 20 && /有个事|有件事|卡住|不知道怎么/.test(prompt)
+  const isUnderspecified = isContextlessOpening || (!requiresOfficialPolicy && (isVagueStuck
+    || (!scenario && !LEGACY_POLICY_TOPIC.test(signal) && (prompt.length <= 20 || (prompt.length <= 32 && VAGUE_REQUEST.test(signal))))))
   const purpose: KnowledgePurpose = isFact
     ? 'fact'
     : asksCase
@@ -204,5 +236,6 @@ export function analyzeTurn(input: {
         ? 'mixed'
         : 'policy'
 
-  return { ...common, intent: purpose, purpose, requiresOfficialPolicy, isUnderspecified, riskFlags }
+  return { ...common, intent: purpose, purpose, requiresOfficialPolicy, isUnderspecified,
+    ...(isContextlessOpening ? { isContextlessOpening } : {}), riskFlags }
 }

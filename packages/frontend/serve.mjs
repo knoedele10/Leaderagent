@@ -1,67 +1,66 @@
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { extname, join, normalize } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createWorkbenchApp } from '../backend/dist/index.js'
 
-const html = await readFile(new URL('./index.html', import.meta.url))
-await readFile(new URL('./dist/main.js', import.meta.url))
+const root = fileURLToPath(new URL('.', import.meta.url))
+const dist = join(root, 'dist')
+const html = await readFile(join(dist, 'index.html'))
 
-const staticAssets = new Map()
-for (const path of ['/workbench.css', '/login.css']) {
-  staticAssets.set(path, {
-    content: await readFile(new URL(`.${path}`, import.meta.url)),
-    contentType: 'text/css; charset=utf-8',
-  })
-}
-for (const weight of [400, 500, 600, 700]) {
-  const path = `/assets/fonts/inter-latin-${weight}-normal.woff2`
-  staticAssets.set(path, {
-    content: await readFile(new URL(`.${path}`, import.meta.url)),
-    contentType: 'font/woff2',
-  })
+const contentTypes = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
 }
 
 const configuredMode = process.env.KNOWLEDGE_MODE ?? process.env.WORKBENCH_KNOWLEDGE_MODE
 const app = createWorkbenchApp({
   seedDefaultUsers: false,
-  knowledgeMode: configuredMode === 'service' ? 'service' : 'mock',
+  ...(configuredMode === 'mock' || configuredMode === 'service'
+    ? { knowledgeMode: configuredMode }
+    : {}),
 })
-const pagePaths = new Set(['/', '/login', '/chat'])
 
 async function sendAsset(req, res, path) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { Allow: 'GET, HEAD' }).end()
     return
   }
-
-  let content
-  let contentType
-  if (pagePaths.has(path)) {
-    content = html
-    contentType = 'text/html; charset=utf-8'
-  } else if (staticAssets.has(path)) {
-    const asset = staticAssets.get(path)
-    content = asset.content
-    contentType = asset.contentType
-  } else if (/^\/dist\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.js$/.test(path)) {
-    try {
-      content = await readFile(new URL(`.${path}`, import.meta.url))
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error
-    }
-    contentType = 'text/javascript; charset=utf-8'
-  }
-
-  if (!content) {
+  const relative = normalize(path).replace(/^([/\\])+/, '') || 'index.html'
+  if (relative.startsWith('..')) {
     res.writeHead(404).end()
     return
   }
+  let body
+  let type = contentTypes[extname(relative)] ?? 'application/octet-stream'
+  try {
+    body = await readFile(join(dist, relative))
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    body = undefined
+  }
+  if (!body) {
+    // 带扩展名的未知路径按 404 处理，避免把缺失的静态资源伪装成 HTML。
+    if (extname(relative)) {
+      res.writeHead(404).end()
+      return
+    }
+    // SPA 回退：无扩展名的路径交给前端路由接管。
+    body = html
+    type = 'text/html; charset=utf-8'
+  }
   res.writeHead(200, {
-    'Content-Type': contentType,
-    'Content-Length': content.byteLength,
+    'Content-Type': type,
+    'Content-Length': body.byteLength,
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   })
-  res.end(req.method === 'HEAD' ? undefined : content)
+  res.end(req.method === 'HEAD' ? undefined : body)
 }
 
 const server = createServer((req, res) => {

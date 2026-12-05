@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaderagent · 见微 Trace 视觉设计稿</title>
+<style>:root{color-scheme:light;
+--brand:#5B4BE8;--brand-strong:#4A3BD6;--brand-soft:#EFEDFD;--brand-ink:#3B30A8;
+--canvas:#F5F4F1;--surface:#FFFFFF;--surface-2:#FAF9F6;--surface-3:#F0EEE9;
+--line:#E5E2DB;--line-strong:#D4D0C6;
+--ink:#17181C;--ink-2:#55575F;--ink-3:#8B8D96;
+--ok:#12755C;--ok-soft:#E3F4EE;--warn:#A85B00;--warn-soft:#FAF0DE;
+--danger:#BC3330;--danger-soft:#FAE8E6;--info:#1C6BB0;--info-soft:#E4EFFA;
+--ev-policy:#4B49D8;--ev-policy-soft:#EAE9FB;--ev-fact:#0C7686;--ev-fact-soft:#E0F1F3;
+--ev-case:#9A5B00;--ev-case-soft:#FAEEDC;--ev-judgment:#8A3BA6;--ev-judgment-soft:#F7E8FB;
+--r-xs:6px;--r-sm:9px;--r-md:12px;--r-lg:16px;--r-pill:999px;
+--sh-1:0 1px 2px rgba(22,19,36,.05);--sh-2:0 10px 28px -14px rgba(22,19,36,.22);--sh-3:0 28px 70px -28px rgba(22,19,36,.34);
+--rail:88px;--list:264px;--inspector:380px;
+--fs-xs:11.5px;--fs-sm:12.5px;--fs-base:13.5px;--fs-md:15px;--fs-lg:18px;--fs-xl:23px;--fs-2xl:30px;--fs-3xl:40px;
+--font:"Inter","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+[data-theme="dark"]{color-scheme:dark;
+--brand:#8E7FFF;--brand-strong:#A396FF;--brand-soft:#231F45;--brand-ink:#B6ABFF;
+--canvas:#0E0F13;--surface:#16181D;--surface-2:#1C1F26;--surface-3:#232730;
+--line:#282C34;--line-strong:#3A3F4A;
+--ink:#E9EAEE;--ink-2:#A6A9B3;--ink-3:#767A85;
+--ok:#3FBF97;--ok-soft:#122B22;--warn:#E3A33C;--warn-soft:#2E2414;
+--danger:#F0837E;--danger-soft:#331D1C;--info:#6FB4EE;--info-soft:#13232F;
+--ev-policy:#8F8BFF;--ev-policy-soft:#1E1C3D;--ev-fact:#3FB6C6;--ev-fact-soft:#122A2E;
+--ev-case:#E5A44E;--ev-case-soft:#2E2313;--ev-judgment:#C77BE0;--ev-judgment-soft:#2C1A33;
+--sh-1:0 1px 2px rgba(0,0,0,.4);--sh-2:0 10px 28px -14px rgba(0,0,0,.6);--sh-3:0 28px 70px -28px rgba(0,0,0,.75)}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--font);background:var(--canvas);color:var(--ink);line-height:1.55;-webkit-font-smoothing:antialiased}
+.doc{max-width:1180px;margin:0 auto;padding:48px 28px 96px}
+h1,h2,h3,h4{line-height:1.25;letter-spacing:-.02em;margin:0}
+p{margin:0}
+.eyebrow{font-size:var(--fs-xs);font-weight:650;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3)}
+.lede{color:var(--ink-2);font-size:var(--fs-md);max-width:66ch}
+section{margin-top:56px}
+.sec-head{display:flex;align-items:baseline;gap:12px;margin-bottom:20px}
+.sec-head h2{font-size:var(--fs-xl)}
+.sec-head .n{font-size:var(--fs-sm);color:var(--ink-3);font-variant-numeric:tabular-nums}
+.rule{height:1px;background:var(--line);border:0;margin:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--sh-1)}
+.pad{padding:22px}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.sw{display:grid;gap:7px}
+.sw-chip{height:52px;border-radius:var(--r-sm);border:1px solid var(--line)}
+.sw b{font-size:var(--fs-sm);font-weight:600}
+.sw code{font-size:var(--fs-xs);color:var(--ink-3);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--ink-3);font-weight:600;font-size:var(--fs-xs);letter-spacing:.06em;text-transform:uppercase}
+td code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--fs-xs);color:var(--ink-2)}
+.type-row{display:flex;align-items:baseline;gap:18px;padding:9px 0;border-bottom:1px dashed var(--line)}
+.type-row span:first-child{font-family:ui-monospace,Menlo,monospace;font-size:var(--fs-xs);color:var(--ink-3);width:96px;flex:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:var(--r-sm);border:1px solid transparent;font:inherit;font-weight:600;cursor:pointer;padding:0 14px;min-height:36px;font-size:var(--fs-base);transition:background .14s ease,border-color .14s ease,color .14s ease}
+.btn.pri{background:var(--brand);color:#fff}
+.btn.pri:hover{background:var(--brand-strong)}
+.btn.sec{background:var(--surface);border-color:var(--line-strong);color:var(--ink)}
+.btn.sec:hover{background:var(--surface-3)}
+.btn.gho{background:transparent;color:var(--ink-2)}
+.btn.gho:hover{background:var(--surface-3);color:var(--ink)}
+.btn.dan{background:transparent;border-color:transparent;color:var(--danger)}
+.btn.dan:hover{background:var(--danger-soft)}
+.btn.sm{min-height:30px;font-size:var(--fs-sm);padding:0 10px}
+.field{display:grid;gap:6px}
+.field label{font-size:var(--fs-sm);font-weight:600;color:var(--ink-2)}
+.inp{background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-sm);padding:9px 11px;font:inherit;color:var(--ink);min-height:38px;width:100%}
+.inp::placeholder{color:var(--ink-3)}
+.inp:focus{outline:2px solid var(--brand);outline-offset:1px;border-color:var(--brand)}
+.tag{display:inline-flex;align-items:center;gap:5px;border-radius:var(--r-pill);padding:2px 9px;font-size:var(--fs-xs);font-weight:650;letter-spacing:.01em}
+.tag.policy{background:var(--ev-policy-soft);color:var(--ev-policy)}
+.tag.fact{background:var(--ev-fact-soft);color:var(--ev-fact)}
+.tag.case{background:var(--ev-case-soft);color:var(--ev-case)}
+.tag.judgment{background:var(--ev-judgment-soft);color:var(--ev-judgment)}
+.tag.ok{background:var(--ok-soft);color:var(--ok)}
+.tag.warn{background:var(--warn-soft);color:var(--warn)}
+.tag.dan{background:var(--danger-soft);color:var(--danger)}
+.tag.info{background:var(--info-soft);color:var(--info)}
+.tag.neutral{background:var(--surface-3);color:var(--ink-2)}
+.steps{display:flex;align-items:center;gap:0}
+.step{display:flex;align-items:center;gap:7px;font-size:var(--fs-sm);color:var(--ink-3)}
+.step i{width:18px;height:18px;border-radius:50%;border:2px solid var(--line-strong);display:block;flex:none}
+.step.done{color:var(--ink-2)}
+.step.done i{background:var(--brand);border-color:var(--brand)}
+.step.now{color:var(--brand);font-weight:650}
+.step.now i{border-color:var(--brand);box-shadow:0 0 0 4px var(--brand-soft)}
+.steps .bar{width:26px;height:2px;background:var(--line-strong);margin:0 9px}
+.meter{display:inline-flex;gap:3px}
+.meter i{width:16px;height:5px;border-radius:2px;background:var(--line-strong);display:block}
+.meter.hi i{background:var(--ok)}
+.meter.mid i{background:var(--warn)}
+.meter.lo i{background:var(--danger)}
+.bubble-q{background:var(--brand-soft);color:var(--ink);border-radius:var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg);padding:10px 13px;max-width:78%;margin-left:auto;width:fit-content;font-size:var(--fs-md)}
+.bubble-a{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:14px 15px;box-shadow:var(--sh-1)}
+.risk{border-left:3px solid var(--danger);background:var(--danger-soft);color:var(--danger);border-radius:var(--r-sm);padding:9px 12px;font-size:var(--fs-sm);font-weight:600}
+.empty{display:grid;place-items:center;gap:10px;padding:46px 20px;text-align:center;color:var(--ink-3)}
+.empty .ic{width:44px;height:44px;border-radius:var(--r-md);background:var(--surface-3);display:grid;place-items:center;font-size:19px;color:var(--ink-2)}
+.skel{height:12px;border-radius:4px;background:linear-gradient(90deg,var(--surface-3),var(--surface-2),var(--surface-3));background-size:200% 100%;animation:sk 1.4s linear infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.app{display:grid;grid-template-columns:var(--rail) var(--list) minmax(0,1fr);height:560px;border-radius:var(--r-lg);overflow:hidden;border:1px solid var(--line);background:var(--surface);box-shadow:var(--sh-2)}
+.app .rail{background:var(--surface-2);border-right:1px solid var(--line);padding:14px 8px;display:grid;align-content:start;gap:4px}
+.app .rail .it{display:grid;justify-items:center;gap:5px;padding:10px 4px;border-radius:var(--r-sm);font-size:var(--fs-xs);color:var(--ink-3);font-weight:600}
+.app .rail .it.on{background:var(--brand-soft);color:var(--brand-ink)}
+.app .rail .it .ic{font-size:17px;line-height:1}
+.app .list{border-right:1px solid var(--line);padding:14px 12px;display:grid;align-content:start;gap:6px;background:var(--surface)}
+.app .list h3{font-size:var(--fs-xs);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);margin-bottom:4px}
+.app .list .row{padding:8px 9px;border-radius:var(--r-sm);font-size:var(--fs-sm);color:var(--ink-2)}
+.app .list .row.on{background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
+.app .canvas{padding:22px;overflow:auto;background:var(--canvas)}
+.app .top{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid var(--line);background:var(--surface)}
+.avatar{width:26px;height:26px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-size:var(--fs-xs);font-weight:700}
+.mock-note{font-size:var(--fs-xs);color:var(--ink-3);margin-top:6px}
+.legend{font-size:var(--fs-sm);color:var(--ink-2);margin-bottom:14px;max-width:70ch}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:900px){.g3,.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="doc">
+
+<header style="margin-bottom:8px">
+  <p class="eyebrow">Leaderagent · 前端重设计</p>
+  <h1 style="font-size:var(--fs-3xl);margin:10px 0 14px">见微 Trace<span style="color:var(--ink-3);font-weight:500"> · 视觉设计稿</span></h1>
+  <p class="lede">这套语言替换原有「北欧灰蓝」配色与三栏聊天壳。它的核心主张是：<strong>把「依据」从附属说明升级为一等公民</strong>——颜色、徽章、轨迹、抽屉层级都在为「这条回答凭什么这么说」服务。</p>
+  <div class="grid g4" style="margin-top:22px">
+    <div class="card pad"><p class="eyebrow">替换项</p><p style="font-size:var(--fs-md);font-weight:650;margin-top:6px">冷灰蓝 → 暖纸 + 靛紫</p></div>
+    <div class="card pad"><p class="eyebrow">新增</p><p style="font-size:var(--fs-md);font-weight:650;margin-top:6px">导航轨 + 上下文列</p></div>
+    <div class="card pad"><p class="eyebrow">新增</p><p style="font-size:var(--fs-md);font-weight:650;margin-top:6px">深色模式 / 四态 / 依据徽章</p></div>
+    <div class="card pad"><p class="eyebrow">覆盖</p><p style="font-size:var(--fs-md);font-weight:650;margin-top:6px">六大页面 + 三角色</p></div>
+  </div>
+</header>
+
+<section>
+  <div class="sec-head"><span class="n">01</span><h2>设计主张</h2></div>
+  <div class="grid g3">
+    <div class="card pad"><h3 style="font-size:var(--fs-md)">依据优先</h3><p class="legend" style="margin-top:8px">回答正文与依据徽章同层可见。制度 / 事实 / 案例 / 判断四类来源各用固定色相，全站一致，不再靠文字堆叠。</p></div>
+    <div class="card pad"><h3 style="font-size:var(--fs-md)">过程可见</h3><p class="legend" style="margin-top:8px">「理解 → 检索 → 核验 → 生成」四段轨迹固化为阶梯组件，等待时也有反馈，不再是一句「正在生成」。</p></div>
+    <div class="card pad"><h3 style="font-size:var(--fs-md)">角色显性</h3><p class="legend" style="margin-top:8px">导航轨按角色实时裁剪，账号区常驻角色徽标；越权页面给出明确的无权说明，而不是白屏。</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">02</span><h2>色彩令牌</h2></div>
+  <p class="legend">全部走 CSS 自定义属性，亮暗两套只在 <code>[data-theme]</code> 下换值，组件本身零分支。</p>
+  <div class="two">
+    <div>
+      <h3 style="font-size:var(--fs-md);margin-bottom:10px">亮色（默认）</h3>
+      <div class="grid g3">
+        <div class="sw"><div class="sw-chip" style="background:#5B4BE8"></div><b>品牌 / 主操作</b><code>--brand #5B4BE8</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#17181C"></div><b>正文墨色</b><code>--ink #17181C</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#F5F4F1;border-color:#E5E2DB"></div><b>画布暖纸</b><code>--canvas #F5F4F1</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#4B49D8"></div><b>依据 · 制度</b><code>--ev-policy</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#0C7686"></div><b>依据 · 事实</b><code>--ev-fact</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#9A5B00"></div><b>依据 · 案例</b><code>--ev-case</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#8A3BA6"></div><b>依据 · 判断</b><code>--ev-judgment</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#12755C"></div><b>成功 / 把握度高</b><code>--ok</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#A85B00"></div><b>警示 / 把握度中</b><code>--warn</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#BC3330"></div><b>危险 / 高风险</b><code>--danger</code></div>
+      </div>
+    </div>
+    <div data-theme="dark">
+      <h3 style="font-size:var(--fs-md);margin-bottom:10px">暗色</h3>
+      <div class="grid g3" style="background:#0E0F13;border-radius:var(--r-md);padding:16px;border:1px solid #282C34">
+        <div class="sw"><div class="sw-chip" style="background:#8E7FFF"></div><b style="color:#E9EAEE">品牌 / 主操作</b><code style="color:#767A85">--brand #8E7FFF</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#E9EAEE"></div><b style="color:#E9EAEE">正文</b><code style="color:#767A85">--ink #E9EAEE</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#0E0F13;border-color:#282C34"></div><b style="color:#E9EAEE">画布</b><code style="color:#767A85">--canvas #0E0F13</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#8F8BFF"></div><b style="color:#E9EAEE">依据 · 制度</b><code style="color:#767A85">--ev-policy</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#3FB6C6"></div><b style="color:#E9EAEE">依据 · 事实</b><code style="color:#767A85">--ev-fact</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#E5A44E"></div><b style="color:#E9EAEE">依据 · 案例</b><code style="color:#767A85">--ev-case</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#C77BE0"></div><b style="color:#E9EAEE">依据 · 判断</b><code style="color:#767A85">--ev-judgment</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#3FBF97"></div><b style="color:#E9EAEE">成功</b><code style="color:#767A85">--ok</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#E3A33C"></div><b style="color:#E9EAEE">警示</b><code style="color:#767A85">--warn</code></div>
+        <div class="sw"><div class="sw-chip" style="background:#F0837E"></div><b style="color:#E9EAEE">危险</b><code style="color:#767A85">--danger</code></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">03</span><h2>字阶与度量</h2></div>
+  <div class="two">
+    <div class="card pad">
+      <div class="type-row"><span>--fs-3xl</span><b style="font-size:var(--fs-3xl)">向分身提问</b></div>
+      <div class="type-row"><span>--fs-2xl</span><b style="font-size:var(--fs-2xl)">本轮收获确认单</b></div>
+      <div class="type-row"><span>--fs-xl</span><b style="font-size:var(--fs-xl)">领导复盘与轻问</b></div>
+      <div class="type-row"><span>--fs-lg</span><b style="font-size:var(--fs-lg)">深聊进行中</b></div>
+      <div class="type-row"><span>--fs-md</span><span style="font-size:var(--fs-md)">提问正文与答复正文</span></div>
+      <div class="type-row"><span>--fs-base</span><span style="font-size:var(--fs-base)">按钮、输入、元信息</span></div>
+      <div class="type-row"><span>--fs-sm</span><span style="font-size:var(--fs-sm)">辅助说明、表格、徽章</span></div>
+      <div class="type-row" style="border:0"><span>--fs-xs</span><span style="font-size:var(--fs-xs)">标签、计数、时间戳</span></div>
+    </div>
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md);margin-bottom:12px">度量</h3>
+      <table>
+        <tr><th>令牌</th><th>值</th><th>用途</th></tr>
+        <tr><td><code>--rail</code></td><td>88px</td><td>左侧导航轨（≤1180px 收为 64px）</td></tr>
+        <tr><td><code>--list</code></td><td>264px</td><td>上下文列表列（≤820px 变抽屉）</td></tr>
+        <tr><td><code>--inspector</code></td><td>380px</td><td>依据检视面板，可拖拽调宽</td></tr>
+        <tr><td><code>--r-md</code></td><td>12px</td><td>卡片与面板圆角</td></tr>
+        <tr><td><code>--sh-2</code></td><td>0 10px 28px -14px</td><td>浮层阴影</td></tr>
+        <tr><td>间距基数</td><td>4px</td><td>全部留白为 4 的倍数</td></tr>
+        <tr><td>动效</td><td>140ms / 220ms</td><td>悬停 / 面板滑入</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">04</span><h2>组件库</h2></div>
+  <div class="grid g2">
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md);margin-bottom:12px">按钮</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button class="btn pri">发送</button>
+        <button class="btn sec">查看原文</button>
+        <button class="btn gho">稍后处理</button>
+        <button class="btn dan">删除素材</button>
+        <button class="btn pri sm">保存</button>
+        <button class="btn sec sm">重试</button>
+        <button class="btn pri" disabled style="opacity:.45;cursor:default">生成中…</button>
+      </div>
+      <p class="mock-note">主操作每屏至多一个；次级用描边；危险操作必须是无填充红字，且带二次确认。</p>
+    </div>
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md);margin-bottom:12px">标签与徽章</h3>
+      <div style="display:flex;gap:7px;flex-wrap:wrap">
+        <span class="tag policy">公司制度</span><span class="tag fact">业务事实</span>
+        <span class="tag case">历史案例</span><span class="tag judgment">领导原则</span>
+        <span class="tag ok">已入库</span><span class="tag warn">解析中</span>
+        <span class="tag dan">失败</span><span class="tag info">进行中</span><span class="tag neutral">已归档</span>
+      </div>
+      <h3 style="font-size:var(--fs-md);margin:16px 0 10px">把握度与角色</h3>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">
+        <span style="display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-sm)"><span class="meter hi"><i></i><i></i><i></i></span>把握度 高</span>
+        <span style="display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-sm)"><span class="meter mid"><i></i><i></i><i></i></span>把握度 中</span>
+        <span style="display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-sm)"><span class="meter lo"><i></i><i></i><i></i></span>把握度 低</span>
+        <span class="tag policy">员工</span><span class="tag judgment">领导</span><span class="tag info">管理员</span>
+      </div>
+    </div>
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md);margin-bottom:12px">轨迹阶梯</h3>
+      <div class="steps">
+        <span class="step done"><i></i>理解问题</span><span class="bar"></span>
+        <span class="step done"><i></i>检索外脑</span><span class="bar"></span>
+        <span class="step now"><i></i>条件核验</span><span class="bar"></span>
+        <span class="step"><i></i>生成答复</span>
+      </div>
+      <p class="mock-note">四段固定映射后端 <code>TracePhase</code>；进行中的那一段用品牌色描边光晕，不做跳动动画。</p>
+    </div>
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md);margin-bottom:12px">四态</h3>
+      <div class="grid" style="gap:10px">
+        <div class="skel" style="width:62%"></div>
+        <div class="skel" style="width:88%"></div>
+        <div class="empty" style="padding:18px;background:var(--surface-2);border-radius:var(--r-sm)">
+          <span class="ic">◌</span><b style="color:var(--ink-2);font-size:var(--fs-sm)">暂无复盘记录</b>
+          <span style="font-size:var(--fs-xs)">高风险提问、低把握度回答与员工报错会汇总到这里</span>
+        </div>
+        <div class="risk">接口暂时不可用，请稍后重试。草稿已保留。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">05</span><h2>应用骨架</h2></div>
+  <p class="legend">三段式：<strong>导航轨</strong>（切换工作区）→ <strong>上下文列</strong>（该工作区的条目）→ <strong>画布</strong>（主工作区）。顶栏常驻品牌、知识库状态、主题切换与账号。</p>
+  <div class="app">
+    <div class="top">
+      <div style="display:flex;align-items:center;gap:10px">
+        <span class="avatar">L</span><b style="font-size:var(--fs-md)">Leaderagent</b>
+        <span class="tag neutral">模拟知识库</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <span class="tag policy">员工</span><span class="avatar">李</span>
+      </div>
+    </div>
+    <div class="rail">
+      <div class="it on"><span class="ic">◈</span>问答</div>
+      <div class="it"><span class="ic">◎</span>深聊</div>
+      <div class="it"><span class="ic">▤</span>复盘</div>
+      <div class="it"><span class="ic">⚙</span>管理</div>
+    </div>
+    <div class="list">
+      <h3>历史会话</h3>
+      <div class="row">预约试听前要核对什么</div>
+      <div class="row on">家长想约线上试听，能直接排吗</div>
+      <div class="row">学员已经约上试听了吗</div>
+    </div>
+    <div class="canvas">
+      <div style="max-width:640px;margin:0 auto;display:grid;gap:14px">
+        <div class="bubble-q">家长想约线上试听，能直接排吗？我怎么回？</div>
+        <div class="bubble-a">
+          <div style="display:flex;align-items:center;gap:9px;margin-bottom:9px">
+            <span class="eyebrow">分身答复</span>
+            <span style="display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--ink-2)"><span class="meter hi"><i></i><i></i><i></i></span>把握度 高</span>
+          </div>
+          <p style="font-size:var(--fs-md);color:var(--ink-2)">可以排，但要先核对三个条件……</p>
+          <div style="display:flex;gap:7px;margin-top:11px;flex-wrap:wrap">
+            <span class="tag policy">公司制度</span><span class="tag fact">业务事实</span><span class="tag case">历史案例</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="mock-note">导航轨按角色裁剪：员工只看到「问答」；领导看到「问答 / 深聊 / 复盘」；管理员看到「问答 / 管理」。</p>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">06</span><h2>页面稿</h2></div>
+  <div class="grid g2">
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md)">登录 / 注册</h3>
+      <div style="background:var(--canvas);border-radius:var(--r-sm);padding:22px;margin-top:12px;display:grid;justify-items:center">
+        <div class="card pad" style="width:100%;max-width:300px">
+          <h4 style="font-size:var(--fs-lg)">登录员工工作台</h4>
+          <div class="field" style="margin-top:14px"><label>账号</label><input class="inp" placeholder="输入员工账号"></div>
+          <div class="field" style="margin-top:10px"><label>密码</label><input class="inp" type="password" placeholder="输入密码"></div>
+          <button class="btn pri" style="width:100%;margin-top:14px">登录</button>
+          <p class="mock-note" style="text-align:center">还没有账号？<a href="#" style="color:var(--brand-ink)">注册员工账号</a></p>
+        </div>
+      </div>
+      <p class="mock-note">注册页明确写出「注册后默认为普通员工角色」，不提供选择高权限角色的入口。</p>
+    </div>
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md)">深聊 · 收尾确认单</h3>
+      <div style="background:var(--canvas);border-radius:var(--r-sm);padding:16px;margin-top:12px;display:grid;gap:10px">
+        <div class="card pad" style="display:grid;gap:9px">
+          <div style="display:flex;gap:7px;flex-wrap:wrap"><span class="tag neutral">一贯原则</span><span class="tag neutral">仅此一例</span><span class="tag neutral">丢弃</span></div>
+          <div style="border-left:2px solid var(--line);padding-left:10px">
+            <p class="eyebrow" style="margin-bottom:4px">领导原话</p>
+            <p style="font-size:var(--fs-sm)">这种情况我当时是直接拍的板，没走流程。</p>
+          </div>
+          <div>
+            <p class="eyebrow" style="margin-bottom:4px">AI 归纳</p>
+            <p style="font-size:var(--fs-sm);color:var(--ink-2)">信号：老客户紧急诉求 → 应对：先拍板后补流程 → 条件：金额低于 5000 且渠道可控</p>
+          </div>
+        </div>
+        <button class="btn pri">确认归档</button>
+      </div>
+      <p class="mock-note">每条要点强制三选一定性，原话与归纳分区展示，行内可改。</p>
+    </div>
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md)">复盘中心</h3>
+      <div style="background:var(--canvas);border-radius:var(--r-sm);padding:14px;margin-top:12px;display:grid;gap:9px">
+        <div class="card pad" style="display:grid;gap:7px">
+          <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+            <span class="tag dan">高风险</span><span class="tag warn">低把握度</span>
+            <span style="font-size:var(--fs-xs);color:var(--ink-3);margin-left:auto">李明 · 12 分钟前</span>
+          </div>
+          <p style="font-size:var(--fs-sm)">家长想约线上试听，能直接排吗？</p>
+          <div style="display:flex;gap:7px"><button class="btn sec sm">确认无误</button><button class="btn pri sm">纠正写回</button></div>
+        </div>
+        <div class="card pad" style="display:grid;gap:7px">
+          <span class="tag info">轻问</span>
+          <p style="font-size:var(--fs-sm)">新旧制度冲突，这一条该采用新口径还是保留为例外？</p>
+          <div style="display:flex;gap:7px;flex-wrap:wrap"><button class="btn sec sm">采用新口径</button><button class="btn sec sm">仅作为例外</button><button class="btn gho sm">不适用</button><button class="btn gho sm">稍后处理</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md)">管理后台</h3>
+      <div style="background:var(--canvas);border-radius:var(--r-sm);padding:14px;margin-top:12px">
+        <table>
+          <tr><th>账号</th><th>角色</th><th>状态</th><th>操作</th></tr>
+          <tr><td>李明</td><td><span class="tag policy">员工</span></td><td><span class="tag ok">启用</span></td><td><a href="#" style="color:var(--brand-ink);font-size:var(--fs-sm)">改为领导</a> · <a href="#" style="color:var(--brand-ink);font-size:var(--fs-sm)">重置密码</a></td></tr>
+          <tr><td>张总</td><td><span class="tag judgment">领导</span></td><td><span class="tag ok">启用</span></td><td><a href="#" style="color:var(--brand-ink);font-size:var(--fs-sm)">改为员工</a></td></tr>
+        </table>
+      </div>
+      <p class="mock-note">素材投递与模型状态为同级标签页；模型页只读展示模型名与能力标记，不暴露密钥和内网地址。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">07</span><h2>响应式与可达性</h2></div>
+  <div class="two">
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md);margin-bottom:10px">断点</h3>
+      <table>
+        <tr><th>宽度</th><th>变化</th></tr>
+        <tr><td>≥1280px</td><td>导航轨 + 列表列 + 画布 + 依据面板同屏</td></tr>
+        <tr><td>1180–1279px</td><td>依据面板改为覆盖式浮层</td></tr>
+        <tr><td>820–1179px</td><td>列表列收窄至 224px</td></tr>
+        <tr><td>≤819px</td><td>列表列与依据面板均改为抽屉；导航轨横向贴底</td></tr>
+        <tr><td>≤480px</td><td>导航轨仅留图标，账号区只显示头像</td></tr>
+      </table>
+    </div>
+    <div class="card pad">
+      <h3 style="font-size:var(--fs-md);margin-bottom:10px">可达性</h3>
+      <ul class="legend" style="margin:0;padding-left:18px;display:grid;gap:7px">
+        <li>焦点环统一为 2px 品牌色外扩 2px，不移除默认轮廓。</li>
+        <li>四态中的错误提示使用 <code>role="status"</code>，提交失败保留草稿。</li>
+        <li>依据徽章不靠颜色单独表意，始终带文字标签。</li>
+        <li>弹窗打开后焦点入内，关闭后回到触发按钮。</li>
+        <li>流式输出期间尊重 <code>prefers-reduced-motion</code>。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

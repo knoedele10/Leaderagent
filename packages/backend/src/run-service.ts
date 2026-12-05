@@ -77,6 +77,8 @@ export class RunService {
           historyTurns,
           previousConditions: convState.knownConditions,
           previousClarifyRounds: convState.clarifyRounds,
+          ...(convState.interviewDirection ? { interviewDirection: convState.interviewDirection } : {}),
+          ...(convState.interviewTopic ? { interviewTopic: convState.interviewTopic } : {}),
           answerStyle: this.store.getAnswerStyle(input.viewer.userId),
           ...(input.modelId ? { modelId: input.modelId } : {}),
           signal: abortController.signal,

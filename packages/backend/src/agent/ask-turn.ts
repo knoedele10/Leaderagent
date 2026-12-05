@@ -22,7 +22,7 @@ export function decideAskTurn(input: { prompt: string; previousConditions?: Know
   const keepPending = Boolean(prior?.pendingQuestion && !explicitReset && hasPriorTask(prior))
   const effectiveQuery = confusion ? (keepPending ? prior?.pendingQuestion ?? '' : '')
     : relatedQuestion && !currentQuestion.includes(relatedQuestion)
-      ? `${relatedQuestion.slice(0, 240)}\n补充背景：${currentQuestion}` : currentQuestion
+      ? `${relatedQuestion.slice(0, 480)}\n补充背景：${currentQuestion}` : currentQuestion
   const route: AskRoute = understanding.socialIntent ? 'social' : (confusion || understanding.isContextlessOpening) ? 'contextless'
     : understanding.realtimeKind ? 'realtime' : 'knowledge'
   const recordId = understanding.realtimeKind ? getBusinessRecordId(currentQuestion, understanding.realtimeKind) : undefined

@@ -1,9 +1,20 @@
-import type { ConversationMode, KnowledgeDecisionTrace, RunAnswer, TracePhase, TurnRole } from '@leader/shared'
+import type { ConversationMode, InterviewDirection, KnowledgeDecisionTrace, RunAnswer, TracePhase, TurnRole } from '@leader/shared'
 import type { BrainBridge } from '../brain-bridge/index.js'
 import type { KnowledgeConditions, KnowledgePort, ViewerContext } from '../knowledge-adapter/port.js'
 import { executeAskPipeline } from './ask-pipeline.js'
+import { buildInterviewOpening, executeInterviewPipeline, interviewDirectionLabel } from './interview-pipeline.js'
+import { confirmInterviewTakeaways, InterviewWorkflowError, summarizeInterviewConversation } from './interview-summarize.js'
 import type { BusinessRecordPort } from './business-records.js'
 import { createModelGateway, type ModelGateway } from './model-gateway.js'
+
+export {
+  buildInterviewOpening,
+  confirmInterviewTakeaways,
+  executeInterviewPipeline,
+  interviewDirectionLabel,
+  InterviewWorkflowError,
+  summarizeInterviewConversation,
+}
 
 export {
   executeAskPipeline,
@@ -31,7 +42,7 @@ export {
 export type { BusinessRecord, BusinessRecordInquiry, BusinessRecordLookupResult, BusinessRecordPort } from './business-records.js'
 export { analyzeTurn, type RealtimeQueryKind, type TurnIntent, type UnderstandResult } from './understand.js'
 
-/** Agent 编排层运行时：第一批完整支撑 ask（员工提问）主链路，interview 深聊将在第二批接入。 */
+/** Agent 编排层运行时：支撑 ask（员工提问）与 interview（领导深聊）双模式。 */
 export interface AgentRuntimeDeps {
   knowledge: KnowledgePort
   businessRecords?: BusinessRecordPort
@@ -46,6 +57,8 @@ export interface AgentRunRequest {
   historyTurns?: Array<{ role: TurnRole; content: string }>
   previousConditions?: KnowledgeConditions
   previousClarifyRounds?: number
+  interviewDirection?: InterviewDirection
+  interviewTopic?: string
   modelId?: string
   answerStyle?: 'brief' | 'steps'
   signal?: AbortSignal
@@ -73,8 +86,19 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntime {
     knowledge: deps.knowledge,
     gateway,
     async run(request: AgentRunRequest): Promise<AgentRunResult> {
-      if (request.mode !== 'ask') {
-        throw new Error('领导深聊（interview）模式将在下一阶段接入，当前仅支持 ask 模式。')
+      if (request.mode === 'interview') {
+        const res = await executeInterviewPipeline({
+          prompt: request.prompt,
+          ...(request.historyTurns ? { historyTurns: request.historyTurns } : {}),
+          ...(request.interviewDirection ? { interviewDirection: request.interviewDirection } : {}),
+          ...(request.interviewTopic ? { interviewTopic: request.interviewTopic } : {}),
+          ...(request.modelId ? { modelId: request.modelId } : {}),
+          gateway,
+          ...(request.signal ? { signal: request.signal } : {}),
+          onTrace: request.onTrace,
+          onDelta: request.onDelta,
+        })
+        return { ...res, nextConditions: request.previousConditions ?? {}, nextClarifyRounds: request.previousClarifyRounds ?? 0 }
       }
       return executeAskPipeline({
         viewer: request.viewer,

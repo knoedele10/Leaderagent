@@ -60,6 +60,17 @@ export function classifyAdminMaterial(name: string, raw: string, requested = 'au
   return { route: 'kb_fact', cleaned }
 }
 
+function segmentPlainBody(cleaned: string): string {
+  if (/^\s{0,3}#{1,6}\s+/m.test(cleaned) || cleaned.length <= 420) return cleaned
+  const blocks = cleaned.split(/\n{2,}/u).map(part => part.trim()).filter(Boolean)
+  const parts = blocks.length >= 2 ? blocks : (cleaned.match(/.{1,320}(?:[。！？；\n]|$)/gu) ?? [cleaned]).map(s => s.trim()).filter(Boolean)
+  if (parts.length < 2) return cleaned
+  return parts.map((chunk, i) => {
+    const head = (chunk.split(/[。！？；\n]/u)[0] ?? '').replace(/^[#*\-\s]+/, '').trim().slice(0, 20)
+    return `## 要点 ${i + 1}${head ? ` · ${head}` : ''}\n\n${chunk}`
+  }).join('\n\n')
+}
+
 function wrapMarkdownForKnowledge(name: string, routeKind: string, cleaned: string) {
   if (hasFrontmatter(cleaned)) return cleaned
   const nameHash = createHash('sha256').update(name).digest('hex').slice(0, 8)
@@ -71,7 +82,8 @@ function wrapMarkdownForKnowledge(name: string, routeKind: string, cleaned: stri
   const kind = routeKind === 'kb_policy' ? 'policy' : routeKind === 'kb_case' ? 'case' : 'fact'
   const scope = detectTitleScope(title, cleaned)
   const scopeLine = scope ? `\nscope: ${JSON.stringify(scope)}` : ''
-  return `---\nid: ${docId}\nversion: v-${contentHash}\ntitle: ${title}\nsource: 管理台批量导入\nstatus: reviewed\nkind: ${kind}${scopeLine}\n---\n\n${cleaned}\n`
+  const sectioned = segmentPlainBody(cleaned)
+  return `---\nid: ${docId}\nversion: v-${contentHash}\ntitle: ${title}\nsource: 管理台批量导入\nstatus: reviewed\nkind: ${kind}${scopeLine}\n---\n\n${sectioned}\n`
 }
 
 export async function finishKnowledgeMaterial(ops: OpsStore, id: string, cardId: string,

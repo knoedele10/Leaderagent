@@ -1,4 +1,5 @@
 export { openWorkbenchDatabase, resolveWorkbenchDbPath } from './database.js'
+export { InterviewStore, type BeginInterviewConfirmResult } from './interview-store.js'
 export {
   WorkbenchStore,
   type BeginMessageRunResult,

@@ -70,7 +70,7 @@ test('Workbench HTTP + SSE end-to-end: ask run, named SSE events, citation 403/2
     assert.ok(modelsBody.models.length >= 1)
     assert.equal(modelsBody.defaultModelId, 'local-leader-twin')
 
-    // 2. Employee cannot create interview conversation (403); leader gets clear Batch 2 notice
+    // 2. Employee cannot create interview conversation (403); leader can create Batch 2 interview session
     const empInterview = await fetch(`${srv.baseUrl}/api/conversations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: empCookie },
@@ -81,9 +81,13 @@ test('Workbench HTTP + SSE end-to-end: ask run, named SSE events, citation 403/2
     const leaderInterview = await fetch(`${srv.baseUrl}/api/conversations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: leaderCookie },
-      body: JSON.stringify({ id: 'conv-int-1', mode: 'interview' }),
+      body: JSON.stringify({ id: 'conv-int-1', mode: 'interview', direction: 'business', topic: '退费权限' }),
     })
-    assert.equal(leaderInterview.status, 400)
+    assert.equal(leaderInterview.status, 201)
+    const interviewDetail = (await leaderInterview.json()) as ConversationDetail
+    assert.equal(interviewDetail.mode, 'interview')
+    assert.equal(interviewDetail.interview?.roundCode, 'R01')
+    assert.equal(interviewDetail.turns[0]?.role, 'interviewer')
 
     // 3. Employee creates ask conversation & sends message
     const convCreate = await fetch(`${srv.baseUrl}/api/conversations`, {

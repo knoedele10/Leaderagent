@@ -22,9 +22,11 @@ import { buildCaseReferenceItems, caseTalkTrackNotes, tryGroundedModelReply, typ
 import { generateOpenClarification } from './open-clarification.js'
 import { LOCAL_FALLBACK_MODEL_ID } from './model-gateway.js'
 import { fitsTurnFocus } from './turn-intents.js'
-import { hasSubstantiveHistory, TALK_TRACK_REQUEST } from './understand.js'
+import { TALK_TRACK_REQUEST } from './understand.js'
+import { buildClarifyDialogue, evaluateDetailClarify } from './detail-clarify.js'
 import { isRelevantLive } from './live-relevance.js'
 import { cleanEvidenceLine } from './evidence-text.js'
+import { buildGroundedPublicRefs, collectAdminReferences } from './reference-format.js'
 
 const safeLine = (text: string) => text.replace(/[\r\n]+/g, ' ').trim().slice(0, 320).replace(/【[^】]*$/u, '').trim()
 const analogicalLine = (text: string) => safeLine(cleanEvidenceLine(redactAnalogicalSpecifics(text), true))
@@ -101,7 +103,7 @@ export async function answerWithBrain(input: {
   const directRisksOnlyFromCases = brain.match_mode === 'direct' && directSeedCards.length > 0
     && directSeedCards.every(c => !c.tags?.risks?.length || c.id.startsWith('CASE-') || c.id === 'SELF-ARCH-04')
   const hasLocalFallback = !policy && brain.match_mode === 'direct' && !directCitations.length
-    && verifiedCards.some(c => c.id.startsWith('LOCAL-') && isPrinciple(c) && analogicalActions(c).length > 0)
+    && verifiedCards.some(c => c.id.startsWith('LOCAL-') && (isPrinciple(c) || c.card_type === 'case_summary') && analogicalActions(c).length > 0)
   const caseActionProbe = { query, scenario, focus: understanding.focus, format: trialFormat, stripPricingTerms: true }
   const details = verifiedCards.filter(card => card.card_type === 'case_summary' && (card.match_score?.case_detail ?? 0) > 0
     && analogicalActions(card, caseActionProbe).length)
@@ -154,62 +156,46 @@ export async function answerWithBrain(input: {
   const specificUnmatched = unmatchedSubject && !provisional.length
   const canUseModel = Boolean(run.gateway.completeCloudText && run.modelId !== LOCAL_FALLBACK_MODEL_ID
     && (!run.gateway.canUseLocalModel?.() || run.gateway.isRemoteConfigured()))
-  const stopTaiChi = canUseModel && (
-    (hasSubstantiveHistory(run.historyTurns) && !turn.prior?.pendingQuestion)
-    || (rounds >= 1 && rounds < MAX_CLARIFY_ROUNDS)
-    || TALK_TRACK_REQUEST.test(turn.currentQuestion)
-  )
-  const briefNoMatch = !canUseModel && !policy && !directCitations.length && !allowAnalogy && !provisional.length
-    && !/[a-z0-9]{2,}|[吗么？?]|哪些|什么|步骤/iu.test(turn.currentQuestion) && [...turn.currentQuestion.trim()].length <= 12
-  const needClarify = !conflict && !highRisk && !specificUnmatched && !stopTaiChi && (underspecified || briefNoMatch)
-  const clarifying = needClarify && rounds < MAX_CLARIFY_ROUNDS
+  const evalClarify = evaluateDetailClarify({ prompt: turn.currentQuestion, understanding, rounds, canUseModel,
+    continuing: turn.continuing, hasPendingQuestion: Boolean(turn.prior?.pendingQuestion), refined: turn.refined,
+    underspecified, conflict, highRisk, specificUnmatched, hasDirectAnswer, allowAnalogy,
+    provisionalCount: provisional.length, historyTurns: run.historyTurns })
+  let { needClarify, clarifying } = evalClarify
   const preferTalkTrack = understanding.purpose === 'case' || understanding.scenario === 'family_communication'
     || TALK_TRACK_REQUEST.test(run.prompt)
 
   await run.onTrace('gating', {
-    candidateCount: liveMatches.length,
-    documentCount: knowledge.documents?.length,
-    memoryCount: knowledge.memories?.length,
-    scenario: understanding.scenario,
-    task: understanding.task,
-    purpose: understanding.purpose,
+    candidateCount: liveMatches.length, documentCount: knowledge.documents?.length, memoryCount: knowledge.memories?.length,
+    scenario: understanding.scenario, task: understanding.task, purpose: understanding.purpose,
     conditionKeys: Object.keys(understanding.conditions)
       .filter(k => k !== 'task' && k !== 'scenario' && k !== 'pendingQuestion' && k !== 'activeQuestion'),
-    missingConditions: missing,
-    conflict,
-    exclusions: knowledge.diagnostics?.exclusions,
+    missingConditions: missing, conflict, exclusions: knowledge.diagnostics?.exclusions,
     ...(retrievalMs !== undefined ? { retrievalMs } : {}),
     citations: liveMatches.map(({ citationId, version }) => ({ citationId, ...(version ? { version } : {}) })),
   })
 
+  const dialogue = clarifying ? buildClarifyDialogue(run.historyTurns, rounds) : []
+  const open = clarifying ? await generateOpenClarification(run, { query, conditions: understanding.conditions,
+    ...(dialogue.length ? { dialogue, latestAnswer: turn.currentQuestion, round: rounds + 1, allowReadyDecision: evalClarify.allowReadyDecision } : {}) }) : undefined
+  if (open?.value?.ready) { clarifying = false; needClarify = false }
   const guarded = conflict || specificUnmatched || ((highRisk || policy) && !official.length)
-  const kind: NonNullable<RunAnswer['kind']> = needClarify
-    ? (clarifying ? 'needs_more_info' : 'needs_verification')
-    : guarded ? 'needs_verification'
-    : provisional.length ? 'insufficient' : 'answered'
-  const answer: RunAnswer = {
-    id: `ans_${randomUUID()}`, kind, conclusion: '', steps: [], confidence: 'low',
-    citations: [], pendingLeaderConfirm: false, riskFlags: flags,
-  }
-  const open = clarifying ? await generateOpenClarification(run, { query, conditions: understanding.conditions }) : undefined
+  const kind: NonNullable<RunAnswer['kind']> = needClarify ? (clarifying ? 'needs_more_info' : 'needs_verification')
+    : guarded ? 'needs_verification' : provisional.length ? 'insufficient' : 'answered'
+  const answer: RunAnswer = { id: `ans_${randomUUID()}`, kind, conclusion: '', steps: [],
+    confidence: 'low', citations: [], pendingLeaderConfirm: false, riskFlags: flags }
   let hasCase = false
   let caseSynthesis: string[] | undefined
+  let traceRefs = collectAdminReferences({ citations: directCitations, cards: verifiedCards, stepsByCitation: caseSteps })
   if (clarifying) {
     answer.conclusion = open?.value?.followUp ?? '能具体说说当前遇到的情况或你想确认的问题吗？'
     answer.followUp = answer.conclusion
     answer.clarifications = open?.value?.clarifications ?? buildContextualClarifications([])
     answer.pendingLeaderConfirm = false
   } else if (highRisk || guarded || needClarify || provisional.length || (!allowAnalogy && !hasDirectAnswer)) {
-    const refCitations = [...new Map([...official, ...usableLive].filter(c => c.visibility === 'public')
-      .map(c => [c.citationId, c])).values()]
-    const publicRefs: PublicReplyReference[] = refCitations.map(c => ({ title: c.title, content: c.snippet ?? c.title }))
-    for (const card of verifiedCards.filter(c => c.tags.visibility === 'public' && c.card_type !== 'style')) {
-      const content = card.card_type === 'case_summary'
-        ? (card.steps?.length ? card.steps.join(' ') : card.statement)
-        : (card.statement || (card.steps ?? []).join(' '))
-      if (content.trim()) publicRefs.push({ title: card.title, content })
-    }
-    for (const line of provisional) publicRefs.push({ title: '待确认参考', content: line })
+    const refCitations = [...new Map([...official, ...usableLive].filter(c => c.visibility === 'public').map(c => [c.citationId, c])).values()]
+    const publicCards = verifiedCards.filter(c => c.tags.visibility === 'public' && c.card_type !== 'style')
+    const publicRefs: PublicReplyReference[] = buildGroundedPublicRefs({ citations: refCitations, cards: publicCards, stepsByCitation: caseSteps, provisional })
+    traceRefs = collectAdminReferences({ citations: refCitations, cards: publicCards, stepsByCitation: caseSteps })
     const notes = [
       ...(conflict ? ['检索到的公开资料存在不同口径，请提醒核对现行版本'] : []),
       ...(!publicRefs.length ? ['知识库未检索到直接匹配的公开资料']
@@ -218,10 +204,12 @@ export async function answerWithBrain(input: {
     ]
     const grounded = await tryGroundedModelReply({
       run, answer, query: run.prompt, references: publicRefs, citations: refCitations, notes,
+      styleGuidance: brain.style_guidance, traceReferences: traceRefs, matchMode: brain.match_mode,
       confidence: publicRefs.length && !conflict && !highRisk ? 'medium' : 'low', preferTalkTrack,
     })
     if (grounded.reply) return grounded.reply
-    await traceComposition(run, grounded.reason)
+    await traceComposition(run, grounded.reason, undefined,
+      { matchMode: brain.match_mode, references: traceRefs, ...(brain.style_guidance?.length ? { styleGuidance: brain.style_guidance } : {}) })
     if (provisional.length) {
       answer.kind = 'insufficient'
       answer.conclusion = '目前只有待确认的参考，不能当作正式口径。'
@@ -258,12 +246,16 @@ export async function answerWithBrain(input: {
     hasCase = selected.used.some(card => card.card_type === 'case_summary') || references.some(c => c.kind === 'case')
     const caseReady = usedCase && !highRisk && selected.sourceIds.every(id => references.some(c => c.citationId === id && c.kind === 'case'))
     const frameworkTalkTrack = !usedCase && preferTalkTrack && !highRisk && selected.used.some(card => card.id.startsWith('FW-'))
-    if ((caseReady || frameworkTalkTrack) && canUseModel) {
+    const localGrounded = !usedCase && !highRisk && selected.used.some(card => card.id.startsWith('LOCAL-INT-'))
+    traceRefs = collectAdminReferences({ citations: references, cards: selected.used, cardSteps: selected.synthesisSteps ?? selected.steps })
+    if ((caseReady || frameworkTalkTrack || localGrounded) && canUseModel) {
       const grounded = await tryGroundedModelReply({
         run, answer, query: run.prompt, citations: references, confidence: 'medium',
-        preferTalkTrack, ...(caseReady ? { caseSynthesis: 'applied' as const } : {}), notes: caseTalkTrackNotes,
+        preferTalkTrack, styleGuidance: brain.style_guidance, traceReferences: traceRefs, matchMode: brain.match_mode,
+        ...(caseReady ? { caseSynthesis: 'applied' as const } : {}),
+        notes: caseReady ? caseTalkTrackNotes : ['上述公开经验卡片为领导确认口径，请结合问题直接用自然口吻或话术作答'],
         references: buildCaseReferenceItems(selected.used, selected.synthesisSteps ?? selected.steps),
-        rejectedConclusion: '找到了相关案例，但当前生成结果未通过安全校验，请先核对引用原文后再回复。',
+        ...(caseReady ? { rejectedConclusion: '找到了相关案例，但当前生成结果未通过安全校验，请先核对引用原文后再回复。' } : {}),
       })
       if (grounded.reply) return grounded.reply
     }
@@ -279,6 +271,7 @@ export async function answerWithBrain(input: {
     answer.citations = references.slice(0, 3).map(({ snippet: _sourceSpecifics, ...citation }) => citation)
   } else {
     const evidenceItems = (highRisk ? official : directCitations).slice(0, 3)
+    traceRefs = collectAdminReferences({ citations: evidenceItems, stepsByCitation: caseSteps })
     hasCase = evidenceItems.some(c => caseSteps.get(c.citationId) !== undefined)
     answer.conclusion = highRisk
       ? '先按以下已核验的现行制度原文执行，涉及费用或对外口径请在操作前复核。'
@@ -294,7 +287,9 @@ export async function answerWithBrain(input: {
     effectiveQuery: query, pendingLeaderConfirm: answer.pendingLeaderConfirm,
   })
   if (replyDraft) answer.replyDraft = replyDraft
-  const finalText = await composeBrainAnswer(run, brain, answer, query, allowAnalogy ? 'analogy' : 'evidence',
-    { hasCase, caseSynthesis, clarificationFallback: open?.reason, focus: understanding.focus })
+  const finalText = await composeBrainAnswer(run, brain, answer, query, allowAnalogy ? 'analogy' : 'evidence', {
+    hasCase, caseSynthesis, clarificationFallback: open?.reason, focus: understanding.focus,
+    traceExtra: { matchMode: brain.match_mode, references: traceRefs, ...(brain.style_guidance?.length ? { styleGuidance: brain.style_guidance } : {}) },
+  })
   return { answer, finalText }
 }

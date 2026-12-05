@@ -1,14 +1,14 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import type { LoginRequest, RegisterRequest } from '@leader/shared'
-import { createAgentRuntime, createModelGateway, createModelSettingsStore, type AgentRuntime, type ModelGateway } from './agent/index.js'
+import { createAgentRuntime, createModelGateway, createModelSettingsStore, InterviewWorkflowError, type AgentRuntime, type ModelGateway } from './agent/index.js'
 import { AuthService, buildClearSessionCookie, buildSessionCookie } from './auth/index.js'
 import { createBrainBridge, type BrainBridge } from './brain-bridge/index.js'
 import { attachBrainKnowledgeSync, openLiveKnowledge } from './knowledge-adapter/live-knowledge.js'
 import { createMockKnowledgePort } from './knowledge-adapter/mock.js'
 import type { KnowledgePort, KnowledgeReadiness } from './knowledge-adapter/port.js'
 import { RunService } from './run-service.js'
-import { resolveWorkbenchDbPath, WorkbenchStore } from './store/index.js'
+import { InterviewStore, resolveWorkbenchDbPath, WorkbenchStore } from './store/index.js'
 import { OpsStore } from './store/ops-store.js'
 import { WorkbenchToolsStore } from './store/workbench-tools.js'
 import { createAdminRoutes } from './routes/admin-routes.js'
@@ -16,6 +16,7 @@ import { createReviewRoutes } from './routes/review-routes.js'
 import { OpsError } from './routes/ops-http.js'
 import { applyCorsHeaders, getAllowedOrigins, HttpRouteError, readJsonBody, sendApiError, sendJson } from './routes/http-base.js'
 import { conversationRoutes } from './routes/conversation-routes.js'
+import { interviewRoutes } from './routes/interview-routes.js'
 import { handleKnowledgeRoutes, MemoryReviewError } from './routes/knowledge-routes.js'
 import { runRoutes } from './routes/run-routes.js'
 import { handleWorkbenchToolRoutes } from './routes/workbench-tool-routes.js'
@@ -78,6 +79,7 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     ? attachBrainKnowledgeSync(rawBrain, liveKnowledge)
     : { brain: rawBrain, sync: undefined }
   const ops = new OpsStore(store.db)
+  const interviewStore = new InterviewStore(store.db)
   const toolsStore = new WorkbenchToolsStore(store.db)
   const modelSettings = createModelSettingsStore({ dbPath })
   const gateway = options.gateway ?? createModelGateway(() => modelSettings.getGatewayConfig())
@@ -206,12 +208,13 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
     }
 
     const context = {
-      method, pathname, req, res, store, auth, runService, knowledge, gateway: agent.gateway,
+      method, pathname, req, res, store, interviewStore, auth, runService, knowledge, brain, gateway: agent.gateway,
       requireAuthenticatedUser, openSseResponses,
     }
     if (await handleKnowledgeRoutes({ ...context, checkKnowledgeReadiness, knowledgeMode })) return
     if (await handleWorkbenchToolRoutes({ ...context, parsedUrl, toolsStore, knowledgeMode })) return
     if (pathname.startsWith('/api/runs/')) return runRoutes(context)
+    if (pathname.startsWith('/api/interviews/')) return interviewRoutes(context)
     if (/^\/api\/(?:conversations|citations|answers)(?:\/|$)/.test(pathname)) return conversationRoutes(context)
 
     sendApiError(res, 404, 'NOT_FOUND', '请求的接口不存在或将在后续批次开放。')
@@ -229,7 +232,8 @@ export function createWorkbenchApp(options: WorkbenchAppOptions = {}): Workbench
           if (!res.writableEnded) res.end()
           return
         }
-        if (error instanceof HttpRouteError || error instanceof OpsError || error instanceof MemoryReviewError) {
+        if (error instanceof HttpRouteError || error instanceof OpsError
+          || error instanceof MemoryReviewError || error instanceof InterviewWorkflowError) {
           sendApiError(res, error.status, error.code, error.message)
           return
         }

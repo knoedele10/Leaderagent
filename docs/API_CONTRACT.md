@@ -93,9 +93,11 @@
 
 | 方法与路径 | 请求体 | 成功响应 | 说明 |
 | --- | --- | --- | --- |
-| `GET /api/admin/users` | — | `{ users: AuthUser[] }` | 获取账号列表（支持后续扩展搜索/角色筛选参数） |
+| `GET /api/admin/users` | — | `{ users: AuthUser[] }` | 获取账号列表（支持 `q` / `role` / `status` 筛选参数） |
+| `POST /api/admin/users` | `CreateUserRequest` | `201` `{ user: AuthUser }` | 管理员直接开号，可指定 `employee` / `leader` / `admin`；用户名重复返回 409 |
 | `PATCH /api/admin/users/:id` | `AdminUpdateUserRequest` | `{ user: AuthUser }` | 修改角色（含任命 `leader`）、启用/禁用账号 |
-| `POST /api/admin/users/:id/reset-password` | `AdminResetPasswordRequest` | `{ ok: true }` | 重置指定用户密码 |
+| `POST /api/admin/users/:id/reset-password` | `AdminResetPasswordRequest` | `{ ok: true }` | 重置指定用户密码，并作废其现有会话 |
+| `DELETE /api/admin/users/:id` | — | `{ ok: true, removedResolutions }` | 删除账号。不可删除自己；账号留有素材 / 复盘 / 轻问状态时返回 409，请改为禁用 |
 | `GET /api/admin/materials` | — | `{ materials: MaterialRecord[] }` | 查看投递的原始素材及处理状态 |
 | `POST /api/admin/materials` | 文件上传 | `201` `MaterialRecord` | 上传制度、纪要或脱敏聊天记录 |
 | `POST /api/admin/materials/:id/retry` | — | `MaterialRecord` | 重试解析失败的素材 |

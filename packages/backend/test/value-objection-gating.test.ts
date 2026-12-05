@@ -109,7 +109,7 @@ test('analyzeTurn routes value objections to case communication while keeping co
 test('value objection sends only safe CASE takeaways and returns natural talk-tracks', async () => {
   const store = createModelSettingsStore()
   store.save({ provider: 'deepseek', apiKey: 'fixture-key-only', modelId: 'deepseek-flash' })
-  const payloads: Array<{ question: string; mode?: string; references: Array<{ title: string; content: string }>; notes?: string[] }> = []
+  const payloads: Array<{ question: string; mode?: string; references: Array<{ title: string; tags?: string[]; summary?: string; points?: string[] }>; notes?: string[] }> = []
   const talkTrack = '先接住家长的价格顾虑，再把配套服务说透：“我们不是单卖一节课，从基础摸底、分阶练习到课后老师带学和答疑是一整套安排，您可以先带孩子体验一节看值不值。”'
   const gateway = createModelGateway(() => store.getGatewayConfig(), async (_url, init) => {
     const body = JSON.parse(String(init.body))
@@ -162,7 +162,7 @@ test('value objection sends only safe CASE takeaways and returns natural talk-tr
   assert.equal(payloads.length, 1)
   assert.equal(payloads[0]?.question, '对方主要是觉得价格太高,具体说的是:课程真的值得吗')
   assert.equal(payloads[0]?.mode, 'talk_track')
-  assert.ok(payloads[0]?.references.some(r => r.content.includes('先了解基础情况')))
+  assert.ok(payloads[0]?.references.some(r => [r.summary, ...(r.points ?? [])].some(t => t?.includes('先了解基础情况'))))
   assert.doesNotMatch(JSON.stringify(payloads[0]), /SELF-ARCH-01|7580|6580/)
   assert.equal(res.finalText, talkTrack)
 })

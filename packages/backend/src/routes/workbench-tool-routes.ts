@@ -72,7 +72,7 @@ export async function handleWorkbenchToolRoutes(context: WorkbenchToolRouteConte
       return true
     }
     const result = await knowledge.retrieve({
-      viewer: { userId: user.id, role: user.role },
+      viewer: { userId: user.id, role: user.role === 'admin' ? 'employee' : user.role },
       query,
       conditions: { ...(campus ? { campus } : {}), ...(format ? { format } : {}) },
     })

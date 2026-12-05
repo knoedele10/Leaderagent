@@ -77,3 +77,18 @@ npm run knowledge:search -- "已经开课了" --purpose policy --scenario refund
 - `npm run knowledge:withdraw -- 'refund-policy@1'` 撤回指定版本。撤回前先确认旧引用是否也应失效；普通换版保留历史引用。
 - 用 `KNOWLEDGE_MODE=service` 和 `KNOWLEDGE_DB_PATH` 接入知识库，通过 `WORKBENCH_DB_PATH` 指向独立的授权账号与会话库。正式模式启动时不会创建演示账号。发布前用 [教务试用核对](教务试用核对.md) 生成并核对快照，设置 `KNOWLEDGE_PILOT_MANIFEST` 指向含预期引用的核对文件。核对题可以写明 `purpose`、`scenario`、`task` 和条件。
 - `GET /api/health` 表示服务进程可达，`GET /api/ready` 核对当前挂载的正式库能否检索并打开预期版本。模拟、空库、缺验收文件或引用不匹配均返回 `503`。
+
+## 用正式知识库启动员工网页
+
+在仓库根目录构建后，用同一个进程启动网页和 API。将以下路径替换为已发布的知识库快照、对应的引用核对清单和授权员工工作台库。未设置 `KNOWLEDGE_MODE=service` 时，网页仍使用演示资料。
+
+```powershell
+npm run build
+$env:KNOWLEDGE_MODE = 'service'
+$env:KNOWLEDGE_DB_PATH = '.data/pilot-frozen.sqlite'
+$env:KNOWLEDGE_PILOT_MANIFEST = '.data/pilot-confirmed.json'
+$env:WORKBENCH_DB_PATH = '.data/workbench.sqlite'
+node packages/frontend/serve.mjs
+```
+
+启动后检查 `/api/ready` 返回 `200` 且 `knowledgeMode` 为 `service`。用授权员工账号登录，按清单提问，从回答打开「查看原文」，核对出处、版本和摘录。

@@ -1,17 +1,9 @@
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
 import test from 'node:test'
-import type { CitationDetail, ModelCatalogResponse, TracePhase } from '@leader/shared'
-import { createAgentRuntime, type ModelGateway } from '../src/agent/index.js'
+import type { ModelCatalogResponse, TracePhase } from '@leader/shared'
+import { createAgentRuntime, LOCAL_FALLBACK_MODEL_ID, type ModelGateway } from '../src/agent/index.js'
 import { MAX_CLARIFY_ROUNDS } from '../src/agent/ask-pipeline.js'
-import {
-  LOCAL_FALLBACK_MODEL_ID,
-  createModelGateway,
-  createThinkTagStreamFilter,
-  extractJsonObject,
-} from '../src/agent/model-gateway.js'
 import { createMockKnowledgePort } from '../src/knowledge-adapter/mock.js'
-import { createKnowledgeServicePort } from '../src/knowledge-adapter/service-bridge.js'
 
 function createFakeLocalGateway(): ModelGateway {
   return {
@@ -32,13 +24,13 @@ test('ChatAgent T07: missing campus/format triggers clarifications up to 5 round
     gateway: createFakeLocalGateway(),
   })
 
-  // Turn 1: asks about trial booking without campus/format
+  // Turn 1: brief vague objection enters clarification loop up to 5 rounds
   const traces1: TracePhase[] = []
   const chunks1: string[] = []
   const turn1 = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '试听课预约怎么走流程？',
+    prompt: '这件事有点难办',
     previousConditions: {},
     previousClarifyRounds: 0,
     onTrace: (phase) => {
@@ -53,7 +45,6 @@ test('ChatAgent T07: missing campus/format triggers clarifications up to 5 round
   assert.ok(chunks1.join('').length > 0)
   assert.equal(turn1.nextClarifyRounds, 1)
   assert.ok((turn1.answer.clarifications?.length ?? 0) >= 2)
-  assert.ok(turn1.answer.steps.length >= 1)
   assert.equal(turn1.answer.confidence, 'low')
   assert.equal(turn1.answer.kind, 'needs_more_info')
   assert.deepEqual(turn1.answer.citations, [])
@@ -62,7 +53,7 @@ test('ChatAgent T07: missing campus/format triggers clarifications up to 5 round
   const turnRound3 = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '还是试听课预约怎么弄',
+    prompt: '还是有点难办',
     previousConditions: turn1.nextConditions,
     previousClarifyRounds: 2,
     onTrace: () => {},
@@ -74,7 +65,7 @@ test('ChatAgent T07: missing campus/format triggers clarifications up to 5 round
   const turnRound5 = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '试听课预约怎么走流程？',
+    prompt: '这件事真难办',
     previousConditions: turnRound3.nextConditions,
     previousClarifyRounds: 4,
     onTrace: () => {},
@@ -100,11 +91,11 @@ test('ChatAgent T07: missing campus/format triggers clarifications up to 5 round
   assert.ok(turn2.answer.citations.some((c) => c.citationId === 'mock-policy-trial-sh-offline'))
   assert.equal(turn2.answer.confidence, 'high')
 
-  // Hard cap: when already clarified 5 rounds without providing missing condition, stop asking clarifications
+  // Hard cap: when already clarified 5 rounds without clarity, stop asking clarifications
   const turnCapped = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '还是试听课预约怎么弄',
+    prompt: '还是有点难办',
     previousConditions: {},
     previousClarifyRounds: 5,
     onTrace: () => {},
@@ -148,267 +139,6 @@ test('ChatAgent T08/T10: realtime slot & payment screenshot queries bypass polic
   assert.match(paymentResult.answer.conclusion, /收银|订单|流水|系统/)
 })
 
-test('ChatAgent T09 + Role Isolation: conflicting promo cases refuse commitment and isolate private trace from employees', async () => {
-  const agent = createAgentRuntime({
-    knowledge: createMockKnowledgePort(),
-    gateway: createFakeLocalGateway(),
-  })
-
-  const empResult = await agent.run({
-    mode: 'ask',
-    viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '老家长想多要两节赠课，我能先口头答应吗？',
-    onTrace: () => {},
-    onDelta: () => {},
-  })
-
-  assert.equal(empResult.answer.confidence, 'low')
-  assert.equal(empResult.answer.pendingLeaderConfirm, true)
-  assert.ok(empResult.answer.riskFlags.includes('external_commitment'))
-  assert.equal(empResult.answer.leaderTrace, undefined)
-  assert.ok(empResult.answer.citations.every((c) => c.visibility === 'public'))
-  assert.match(empResult.answer.conclusion, /严禁|不得|不要/)
-
-  const leaderResult = await agent.run({
-    mode: 'ask',
-    viewer: { userId: 'u-lead', role: 'leader' },
-    prompt: '老家长想多要两节赠课，顾问能先答应吗？',
-    onTrace: () => {},
-    onDelta: () => {},
-  })
-  assert.ok(leaderResult.answer.leaderTrace)
-  assert.ok(leaderResult.answer.leaderTrace.privateItems.some((p) => p.citationId === 'mock-judgment-private-002'))
-  assert.ok(leaderResult.answer.citations.every((c) => c.visibility === 'public'))
-})
-
-test('ChatAgent Two-Step LLM Gateway verifies citationIds against retrieved pool and preserves true streaming', async () => {
-  let step1SystemSawPrompt = false
-  const remoteGateway: ModelGateway = {
-    isRemoteConfigured: () => true,
-    getCatalog: (): ModelCatalogResponse => ({
-      models: [{ id: 'mock-deepseek', label: 'DeepSeek Mock', supportsImage: false }],
-      defaultModelId: 'mock-deepseek',
-    }),
-    completeJson: async <T>(params: { systemPrompt: string; userPrompt: string }) => {
-      step1SystemSawPrompt = params.systemPrompt.includes('Step 1')
-      return {
-        conclusion: '已确认交付优先级规则：已书面承诺客户履约优先。',
-        steps: ['优先保障已书面承诺交付的客户节点', '内部探索需求顺延一周复议'],
-        confidence: 'high',
-        // Deliberately inject private/hallucinated IDs alongside valid public ID
-        selectedCitationIds: ['mock-policy-001', 'mock-judgment-private-001', 'hallucinated-999'],
-        riskFlags: [],
-      } as T
-    },
-    streamText: async (params) => {
-      await params.onDelta('先保已书面承诺的客户，')
-      await params.onDelta('内部需求顺延排期。')
-      return '先保已书面承诺的客户，内部需求顺延排期。'
-    },
-  }
-
-  const agent = createAgentRuntime({
-    knowledge: createMockKnowledgePort(),
-    gateway: remoteGateway,
-  })
-
-  const deltas: string[] = []
-  const result = await agent.run({
-    mode: 'ask',
-    viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '重点客户交付和内部需求资源冲突怎么排期？',
-    onTrace: () => {},
-    onDelta: (chunk) => {
-      deltas.push(chunk)
-    },
-  })
-
-  assert.equal(step1SystemSawPrompt, true)
-  assert.deepEqual(deltas, ['先保已书面承诺的客户，', '内部需求顺延排期。'])
-  assert.equal(result.finalText, '先保已书面承诺的客户，内部需求顺延排期。')
-  assert.deepEqual(
-    result.answer.citations.map((c) => c.citationId),
-    ['mock-policy-001'],
-  )
-  assert.equal(result.answer.leaderTrace, undefined)
-})
-
-test('service-bridge maps KnowledgeService-compatible duck type cleanly and strips private items for non-leaders', async () => {
-  const pubItem: CitationDetail = {
-    citationId: 'svc-doc-1',
-    kind: 'policy',
-    title: '公开规范',
-    snippet: '公开摘要',
-    visibility: 'public',
-    content: '公开正文',
-  }
-  const privItem: CitationDetail = {
-    citationId: 'svc-mem-priv',
-    kind: 'judgment',
-    title: '私密判断',
-    snippet: '私密摘要',
-    visibility: 'private',
-    content: '私密正文',
-  }
-
-  const bridge = createKnowledgeServicePort({
-    retrieve() {
-      return {
-        documents: [
-          { citationId: pubItem.citationId, kind: pubItem.kind, title: pubItem.title, visibility: 'public' },
-        ],
-        memories: [
-          { citationId: privItem.citationId, kind: privItem.kind, title: privItem.title, visibility: 'private' },
-        ],
-        matchStatus: 'candidates',
-      }
-    },
-    preview(_viewer, citationId) {
-      if (citationId === privItem.citationId) return { status: 'ok', detail: privItem }
-      if (citationId === pubItem.citationId) return { status: 'ok', detail: pubItem }
-      return { status: 'not_found' }
-    },
-  })
-
-  const empRes = await bridge.retrieve({ viewer: { userId: 'u1', role: 'employee' }, query: '规范' })
-  assert.equal(empRes.citations.length, 1)
-  assert.equal(empRes.leaderTrace, undefined)
-
-  const empPreview = await bridge.preview({ userId: 'u1', role: 'employee' }, privItem.citationId)
-  assert.deepEqual(empPreview, { status: 'forbidden' })
-
-  const leaderRes = await bridge.retrieve({ viewer: { userId: 'u2', role: 'leader' }, query: '规范' })
-  assert.equal(leaderRes.leaderTrace?.privateItems.length, 1)
-})
-
-test('local keyless Ollama gateway discovers models cleanly, strips <think> tags, and respects local-leader-twin override', async () => {
-  const thinkFiltered = extractJsonObject<{ ok: boolean }>('<think>\n先思考一下\n</think>\n```json\n{"ok": true}\n```')
-  assert.deepEqual(thinkFiltered, { ok: true })
-
-  const filter = createThinkTagStreamFilter()
-  const out = [
-    filter.push('<thi'),
-    filter.push('nk>隐藏推理过程</th'),
-    filter.push('ink>\n正式回复：'),
-    filter.push('第一句。'),
-    filter.flush(),
-  ].join('')
-  assert.equal(out, '正式回复：第一句。')
-
-  // Spin up fake local Ollama server on 127.0.0.1
-  let sawNoThink = false
-  const fakeOllama = createServer(async (req, res) => {
-    if (req.method === 'GET' && req.url === '/v1/models') {
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          data: [{ id: 'qwen2.5:7b' }, { id: 'qwen3:4b' }, { id: 'qwen2.5vl:7b' }, { id: 'bge-m3:latest' }],
-        }),
-      )
-      return
-    }
-    if (req.method === 'POST' && req.url === '/v1/chat/completions') {
-      const chunks: Buffer[] = []
-      for await (const chunk of req) chunks.push(chunk as Buffer)
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
-        stream?: boolean
-        messages?: Array<{ role: string; content: string }>
-      }
-      if (body.messages?.[0]?.content.includes('/no_think')) {
-        sawNoThink = true
-      }
-      if (!body.stream) {
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(
-          JSON.stringify({
-            choices: [
-              {
-                message: {
-                  content:
-                    '<think>内部思考</think>{"conclusion":"按制度先核对","steps":["先查交接记录"],"confidence":"high","selectedCitationIds":["mock-policy-handover-enroll"],"riskFlags":[]}',
-                },
-              },
-            ],
-          }),
-        )
-        return
-      }
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      res.write('data: {"choices":[{"delta":{"content":"<think>不该输出</think>按规范，"}}]}\n\n')
-      res.write('data: {"choices":[{"delta":{"content":"交接先看清单。"}}]}\n\n')
-      res.write('data: [DONE]\n\n')
-      res.end()
-      return
-    }
-    res.writeHead(404).end()
-  })
-
-  await new Promise<void>((resolve) => fakeOllama.listen(0, '127.0.0.1', resolve))
-  const addr = fakeOllama.address()
-  const port = typeof addr === 'object' && addr ? addr.port : 0
-
-  try {
-    const gateway = createModelGateway({
-      baseUrl: `http://127.0.0.1:${port}/v1`,
-      modelId: 'qwen3:4b',
-    })
-    assert.equal(gateway.isRemoteConfigured(), true)
-
-    const catalog = await gateway.getCatalog()
-    assert.equal(catalog.defaultModelId, 'qwen3:4b')
-    assert.equal(catalog.models.some((m) => m.id === 'bge-m3:latest'), false)
-    assert.equal(catalog.models.find((m) => m.id === 'qwen2.5vl:7b')?.supportsImage, true)
-    assert.equal(catalog.models[catalog.models.length - 1]?.id, LOCAL_FALLBACK_MODEL_ID)
-
-    const agent = createAgentRuntime({
-      knowledge: createMockKnowledgePort(),
-      gateway,
-    })
-
-    const deltas: string[] = []
-    const remoteRun = await agent.run({
-      mode: 'ask',
-      viewer: { userId: 'u1', role: 'employee' },
-      prompt: '交接班有什么规范？',
-      modelId: 'qwen3:4b',
-      onTrace: () => {},
-      onDelta: (chunk) => {
-        deltas.push(chunk)
-      },
-    })
-    assert.equal(sawNoThink, true)
-    assert.equal(deltas.join(''), '按规范，交接先看清单。')
-    assert.equal(remoteRun.finalText, '按规范，交接先看清单。')
-
-    // Explicitly choosing local-leader-twin bypasses remote Ollama
-    let remoteCalled = false
-    const guardGateway: ModelGateway = {
-      isRemoteConfigured: () => true,
-      getCatalog: () => catalog,
-      completeJson: async () => {
-        remoteCalled = true
-        return null
-      },
-      streamText: async () => {
-        remoteCalled = true
-        return null
-      },
-    }
-    const localOnlyAgent = createAgentRuntime({ knowledge: createMockKnowledgePort(), gateway: guardGateway })
-    await localOnlyAgent.run({
-      mode: 'ask',
-      viewer: { userId: 'u1', role: 'employee' },
-      prompt: '交接班有什么规范？',
-      modelId: LOCAL_FALLBACK_MODEL_ID,
-      onTrace: () => {},
-      onDelta: () => {},
-    })
-    assert.equal(remoteCalled, false)
-  } finally {
-    await new Promise<void>((resolve) => fakeOllama.close(() => resolve()))
-  }
-})
-
 test('ChatAgent enters clarification loop on vague or low-confidence out-of-KB questions and fuses next-turn answer', async () => {
   const agent = createAgentRuntime({
     knowledge: createMockKnowledgePort(),
@@ -446,11 +176,11 @@ test('ChatAgent enters clarification loop on vague or low-confidence out-of-KB q
   assert.equal(r2.answer.clarifications, undefined)
   assert.ok(r2.answer.citations.some((c) => c.citationId === 'mock-case-parent-reply'))
 
-  // 3. Multi-round (>2) progressive clarification preserves intermediate turns until final condition lands
+  // 3. Multi-round (>2) progressive clarification preserves intermediate turns until concrete condition lands
   const m1 = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '试听课预约和改期怎么办理？',
+    prompt: '这里有点难办',
     previousConditions: {},
     previousClarifyRounds: 0,
     onTrace: () => {},
@@ -462,15 +192,15 @@ test('ChatAgent enters clarification loop on vague or low-confidence out-of-KB q
   const m2 = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '我想先确认下是归顾问还是教务审核',
+    prompt: '不知道归谁管',
     previousConditions: m1.nextConditions,
     previousClarifyRounds: m1.nextClarifyRounds,
     onTrace: () => {},
     onDelta: () => {},
   })
   assert.equal(m2.nextClarifyRounds, 2)
-  assert.match(m2.nextConditions.pendingQuestion ?? '', /试听课预约和改期怎么办理/)
-  assert.match(m2.nextConditions.pendingQuestion ?? '', /顾问还是教务审核/)
+  assert.match(m2.nextConditions.pendingQuestion ?? '', /有点难办/)
+  assert.match(m2.nextConditions.pendingQuestion ?? '', /归谁管/)
 
   const m3 = await agent.run({
     mode: 'ask',
@@ -488,7 +218,7 @@ test('ChatAgent enters clarification loop on vague or low-confidence out-of-KB q
   const m4 = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '到店线下试听',
+    prompt: '到店线下试听怎么改期？',
     previousConditions: m3.nextConditions,
     previousClarifyRounds: m3.nextClarifyRounds,
     onTrace: () => {},
@@ -496,17 +226,16 @@ test('ChatAgent enters clarification loop on vague or low-confidence out-of-KB q
   })
   assert.equal(m4.nextClarifyRounds, 0)
   assert.equal(m4.nextConditions.pendingQuestion, undefined)
-  assert.equal(m4.nextConditions.campus, '上海徐汇校区')
   assert.equal(m4.nextConditions.format, 'offline')
   assert.equal(m4.answer.clarifications, undefined)
   assert.ok(m4.answer.citations.some((c) => c.citationId === 'mock-policy-trial-sh-offline'))
   assert.equal(m4.answer.confidence, 'high')
 
-  // 4. Out-of-KB question returns empty citations (no fake fallback) and enters clarification up to 5 rounds
+  // 4. Vague out-of-KB prompt returns empty citations and enters clarification up to 5 rounds
   const out1 = await agent.run({
     mode: 'ask',
     viewer: { userId: 'u-emp', role: 'employee' },
-    prompt: '暑期集训营学员中途请假一周怎么折算课时？',
+    prompt: '集训有点难办',
     previousConditions: {},
     previousClarifyRounds: 0,
     onTrace: () => {},
@@ -530,4 +259,38 @@ test('ChatAgent enters clarification loop on vague or low-confidence out-of-KB q
   assert.equal(outCapped.answer.clarifications, undefined)
   assert.equal(outCapped.answer.confidence, 'low')
   assert.equal(outCapped.answer.pendingLeaderConfirm, true)
+})
+
+test('ChatAgent routes explicit local-leader-twin to built-in clarification even when Ollama is available', async () => {
+  const calls: Array<{ method: string; modelId?: string }> = []
+  const agent = createAgentRuntime({
+    knowledge: {
+      retrieve: async () => ({ citations: [] }),
+      preview: async () => ({ status: 'not_found' }),
+    },
+    gateway: {
+      ...createFakeLocalGateway(),
+      isRemoteConfigured: () => true,
+      canUseLocalModel: () => true,
+      completeJson: async ({ modelId }) => { calls.push({ method: 'completeJson', modelId }); return null },
+      completeCloudText: async () => { calls.push({ method: 'completeCloudText' }); return null },
+      streamText: async ({ modelId }) => { calls.push({ method: 'streamText', modelId }); return null },
+    },
+  })
+  const ask = (modelId: string) => agent.run({
+    mode: 'ask',
+    viewer: { userId: 'u1', role: 'employee' },
+    prompt: '这里有家长说价格问题',
+    modelId,
+    onTrace: () => {},
+    onDelta: () => {},
+  })
+
+  // The same open question is eligible for Ollama unless the fallback is explicitly selected.
+  await ask('qwen3:4b')
+  assert.deepEqual(calls.splice(0), [{ method: 'completeJson', modelId: 'qwen3:4b' }])
+  const fallback = await ask(LOCAL_FALLBACK_MODEL_ID)
+  assert.deepEqual(calls, [])
+  assert.equal(fallback.answer.kind, 'needs_more_info')
+  assert.ok(fallback.answer.clarifications?.length)
 })

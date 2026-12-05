@@ -106,16 +106,15 @@ test('analyzeTurn routes value objections to case communication while keeping co
   assert.ok(cheaperAsk.riskFlags.includes('external_commitment'))
 })
 
-test('value-objection case ignores CASE-* and 1-hop risk inheritance and uses Option A protected cloud rewrite', async () => {
+test('value objection sends only safe CASE takeaways and returns natural talk-tracks', async () => {
   const store = createModelSettingsStore()
   store.save({ provider: 'deepseek', apiKey: 'fixture-key-only', modelId: 'deepseek-flash' })
-  const payloads: Array<{ basis: string; lockedAnswer: { conclusion: string; steps: string[] } }> = []
+  const payloads: Array<{ question: string; mode?: string; references: Array<{ title: string; content: string }>; notes?: string[] }> = []
+  const talkTrack = '先接住家长的价格顾虑，再把配套服务说透：“我们不是单卖一节课，从基础摸底、分阶练习到课后老师带学和答疑是一整套安排，您可以先带孩子体验一节看值不值。”'
   const gateway = createModelGateway(() => store.getGatewayConfig(), async (_url, init) => {
     const body = JSON.parse(String(init.body))
     payloads.push(JSON.parse(body.messages[1].content))
-    return Response.json({
-      choices: [{ message: { content: JSON.stringify({ conclusion: '可以这样跟家长沟通课程价值。', steps: ['⟦SOURCE_1⟧'] }) } }],
-    })
+    return Response.json({ choices: [{ message: { content: talkTrack } }] })
   })
   const brainQuery: BrainQuery = {
     match_mode: 'analogical',
@@ -157,23 +156,25 @@ test('value-objection case ignores CASE-* and 1-hop risk inheritance and uses Op
   assert.deepEqual(res.answer.riskFlags, [])
   assert.equal(res.answer.pendingLeaderConfirm, false)
   assert.equal(res.answer.confidence, 'medium')
+  assert.deepEqual(res.answer.steps, [])
   assert.deepEqual(res.answer.citations.map(c => c.citationId), ['case-0030-c1'])
   assert.equal(res.answer.citations[0]?.snippet, undefined)
   assert.equal(payloads.length, 1)
-  assert.deepEqual(payloads[0]?.lockedAnswer.steps, ['⟦SOURCE_1⟧'])
-  assert.match(res.finalText, /先了解基础情况/)
-  assert.doesNotMatch(res.finalText, /不要代为承诺/)
+  assert.equal(payloads[0]?.question, '对方主要是觉得价格太高,具体说的是:课程真的值得吗')
+  assert.equal(payloads[0]?.mode, 'talk_track')
+  assert.ok(payloads[0]?.references.some(r => r.content.includes('先了解基础情况')))
+  assert.doesNotMatch(JSON.stringify(payloads[0]), /SELF-ARCH-01|7580|6580/)
+  assert.equal(res.finalText, talkTrack)
 })
 
 test('direct CASE-* communication passes while genuine concessions and RULE-* risks remain strictly guarded', async () => {
   let cloudCalls = 0
   const store = createModelSettingsStore()
   store.save({ provider: 'deepseek', apiKey: 'fixture-key-only', modelId: 'deepseek-flash' })
+  const talkTrack = '可以先了解基础情况，再说明课程体系和师资教研安排，先用一句话回应家长顾虑。'
   const gateway = createModelGateway(() => store.getGatewayConfig(), async () => {
     cloudCalls++
-    return Response.json({
-      choices: [{ message: { content: JSON.stringify({ conclusion: '可以参考下面的成交案例沟通。', steps: ['⟦SOURCE_1⟧'] }) } }],
-    })
+    return Response.json({ choices: [{ message: { content: talkTrack } }] })
   })
   const knowledge: KnowledgePort = {
     async retrieve() { return { citations: [case30Citation] } },
@@ -194,14 +195,16 @@ test('direct CASE-* communication passes while genuine concessions and RULE-* ri
   const valueReply = await directAgent.run({ mode: 'ask', viewer, prompt: '家长说线下课程真的值得吗', onTrace() {}, onDelta() {} })
   assert.equal(valueReply.answer.kind, 'answered')
   assert.deepEqual(valueReply.answer.riskFlags, [])
+  assert.deepEqual(valueReply.answer.steps, [])
+  assert.equal(valueReply.finalText, talkTrack)
   assert.equal(cloudCalls, 1)
 
   const concessionReply = await directAgent.run({ mode: 'ask', viewer, prompt: '家长觉得价格太高，能不能优惠打折或者多送两节赠课？', onTrace() {}, onDelta() {} })
-  assert.equal(concessionReply.answer.kind, 'needs_verification')
-  assert.equal(concessionReply.answer.pendingLeaderConfirm, true)
+  assert.equal(concessionReply.answer.kind, 'answered')
+  assert.equal(concessionReply.answer.pendingLeaderConfirm, false)
   assert.ok(concessionReply.answer.riskFlags.includes('money'))
-  assert.match(concessionReply.finalText, /不要代为承诺/)
-  assert.equal(cloudCalls, 1)
+  assert.doesNotMatch(concessionReply.finalText, /不要代为承诺/)
+  assert.equal(cloudCalls, 2)
 
   const ruleOnlyBrain: BrainQuery = {
     match_mode: 'analogical', recommended_confidence: 'low', matched_skills: [], private_cards: [],
@@ -218,10 +221,10 @@ test('direct CASE-* communication passes while genuine concessions and RULE-* ri
     brain: { ...createBrainBridge({ enabled: true }), async query() { return { ok: true, value: ruleOnlyBrain } } },
   })
   const ruleGuarded = await ruleAgent.run({ mode: 'ask', viewer, prompt: '对方觉得性价比太高怎么沟通？', onTrace() {}, onDelta() {} })
-  assert.equal(ruleGuarded.answer.kind, 'needs_verification')
-  assert.equal(ruleGuarded.answer.pendingLeaderConfirm, true)
+  assert.equal(ruleGuarded.answer.kind, 'answered')
+  assert.equal(ruleGuarded.answer.pendingLeaderConfirm, false)
   assert.deepEqual(ruleGuarded.answer.riskFlags, ['money'])
-  assert.equal(cloudCalls, 1)
+  assert.equal(cloudCalls, 3)
 })
 
 test('Turn 1 clarification suppresses speculative principle risks while Turn 2 extracts clean teacher takeaways', async () => {

@@ -9,7 +9,20 @@ export const MISSING_CONDITION_QUESTIONS: Record<string, string> = {
   learnerGroup: '这位学员属于哪类学员？',
 }
 
-function buildMissingConditionOptions(missingConditions: string[]): ClarificationOption[] {
+type ClarificationScope = { campuses?: string[]; format?: string }
+
+export function effectiveMissingConditions(keys: string[], needsSubject: boolean): string[] {
+  return needsSubject ? keys.filter(key => key !== 'campus' && key !== 'format') : keys
+}
+
+export function concreteCampuses(value: unknown): string[] {
+  const items = Array.isArray(value) ? value : [value]
+  const names = items.flatMap(item => typeof item === 'string' ? [item.normalize('NFKC').trim()] : [])
+  return [...new Set(names.filter(name => /^[\p{L}\p{N}·() -]{2,24}$/u.test(name)
+    && !/^(?:all|any|unknown)$/iu.test(name)))]
+}
+
+function buildMissingConditionOptions(missingConditions: string[], scope: ClarificationScope): ClarificationOption[] {
   if (missingConditions.includes('refundTask')) {
     return [
       { id: 'clarify-refund-materials', label: '查看材料', fill: '这笔退款要交什么材料？' },
@@ -25,26 +38,41 @@ function buildMissingConditionOptions(missingConditions: string[]): Clarificatio
   }
   if (missingConditions.includes('format')) {
     return [
-      { id: 'clarify-format-offline-sh', label: '上海徐汇校区 · 线下试听', fill: '是上海徐汇校区的线下试听' },
-      { id: 'clarify-format-online', label: '线上直播试听', fill: '走线上直播试听' },
+      { id: 'clarify-format-online', label: '线上', fill: '走线上形式' },
+      { id: 'clarify-format-offline', label: '线下', fill: '走线下形式' },
     ]
   }
   if (missingConditions.includes('campus')) {
-    return [
-      { id: 'clarify-campus-xuhui', label: '上海徐汇校区（线下）', fill: '在上海徐汇校区，线下试听' },
-      { id: 'clarify-campus-other', label: '其他校区 / 转线上试听', fill: '改成线上直播试听' },
-    ]
+    const names = concreteCampuses(scope.campuses)
+    const options = (names.length <= 2 ? names : []).map((name, index) => ({
+      id: `clarify-campus-${index + 1}`, label: name, fill: `在${name}`,
+    }))
+    options.push({ id: 'clarify-campus-specify', label: options.length ? '其他校区' : '补充具体校区', fill: '所在校区是：' })
+    if (scope.format !== 'offline') {
+      options.push({ id: 'clarify-campus-online', label: '改为线上（不限校区）', fill: '走线上形式，不涉及具体校区' })
+    }
+    return options
   }
   return []
 }
 
-export function buildContextualClarifications(missingConditions: string[]): ClarificationOption[] {
-  if (missingConditions.length) return buildMissingConditionOptions(missingConditions)
+export function buildContextualClarifications(missingConditions: string[], scope: ClarificationScope = {}): ClarificationOption[] {
+  if (missingConditions.length) return buildMissingConditionOptions(missingConditions, scope)
   return [
     { id: 'clarify-open-goal', label: '说明具体诉求', fill: '当前具体情况和诉求是：' },
     { id: 'clarify-open-scope', label: '补充适用范围', fill: '涉及的校区、课程或对象是：' },
     { id: 'clarify-open-blocker', label: '说明顾虑或卡点', fill: '目前卡在的环节或需要确认的是：' },
   ]
+}
+
+export function offeredCampusNames(options: ClarificationOption[] | undefined): string[] {
+  return concreteCampuses(options?.filter(({ id, label, fill }) => /^clarify-campus-[12]$/u.test(id)
+    && fill === `在${label}`).map(({ label }) => label))
+}
+
+export function selectedCampus(prompt: string, offered: string | undefined): string | undefined {
+  const text = prompt.normalize('NFKC').trim()
+  return offered?.split('\n').find(name => text === `在${name}`)
 }
 
 export function sanitizeLlmClarifications(raw: unknown): ClarificationOption[] {

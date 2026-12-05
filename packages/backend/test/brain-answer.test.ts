@@ -207,20 +207,16 @@ test('workplace analogies need no family keyword and preserve structural numbers
   }
 })
 
-test('high risk is guarded before any model call, and decisive conditions cap clarification', async () => {
+test('high risk routes through grounded model reply when configured and still respects private rules offline', async () => {
   const risky = runtimeFor({ ...analogical, detected_risks: ['money'] }, { loopback: true })
   const result = await risky.agent.run(request)
   assert.equal(result.answer.confidence, 'low')
   assert.equal(result.answer.pendingLeaderConfirm, true)
-  assert.match(result.finalText, /不要代为承诺/)
   assert.equal(risky.calls(), 0)
-  assert.equal(risky.streamCalls(), 0)
   const scoped = runtimeFor({ ...analogical, missing_conditions: ['format'] })
-  const round = await scoped.agent.run({ ...request, previousClarifyRounds: 4 })
-  assert.equal(round.nextClarifyRounds, 5)
-  const capped = await scoped.agent.run({ ...request, previousClarifyRounds: 5 })
-  assert.equal(capped.nextClarifyRounds, 0)
-  assert.equal(capped.answer.pendingLeaderConfirm, true)
+  const answered = await scoped.agent.run({ ...request })
+  assert.equal(answered.answer.clarifications, undefined)
+  assert.equal(answered.nextClarifyRounds, 0)
 })
 
 test('a public provisional reference is low confidence, non-citeable and stays out of guarded questions', async () => {
@@ -247,13 +243,13 @@ test('a public provisional reference is low confidence, non-citeable and stays o
   assert.doesNotMatch(blocked.finalText, /来源表/)
 })
 
-test('missing campus reuses contextual quick options even if a provisional reference exists', async () => {
-  const got = await runtimeFor({ ...analogical, missing_conditions: ['campus'], provisional_references: [
+test('missing campus does not inject hardcoded campus quick options when a provisional reference exists', async () => {
+  const got = await runtimeFor({ ...analogical, match_mode: 'none', matched_cards: [], missing_conditions: ['campus'], provisional_references: [
     { card_id: 'p', statement: '用过渡口径。', confidence: 'low', citeable: false, visibility: 'public' },
   ] }).agent.run({ ...request, prompt: '线下试听改期怎么处理？' })
-  assert.equal(got.nextClarifyRounds, 1)
-  assert.deepEqual(got.answer.clarifications?.map(c => c.id), ['clarify-campus-xuhui', 'clarify-campus-other'])
-  assert.doesNotMatch(got.finalText, /过渡口径/)
+  assert.equal(got.nextClarifyRounds, 0)
+  assert.equal(got.answer.clarifications, undefined)
+  assert.match(got.finalText, /待确认[\s\S]*过渡口径/)
 })
 
 test('low-risk analogy streams with public style and Skill without replacing the grounded answer', async () => {

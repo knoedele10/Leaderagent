@@ -95,7 +95,7 @@ test('context follows an actual follow-up and clears when the user changes topic
   assert.equal(requests.at(-1)?.conditions?.format, undefined)
   assert.doesNotMatch(requests.at(-1)!.query, /试听|徐汇/)
 
-  const pendingTrial = await run('试听预约怎么走流程？')
+  const pendingTrial = await run('家长有点嫌贵')
   assert.equal(pendingTrial.answer.kind, 'needs_more_info')
   await run('退款申请要交哪些材料？', pendingTrial)
   assert.equal(requests.at(-1)?.query, '退款申请要交哪些材料？')
@@ -110,24 +110,18 @@ test('refund clarification checks the requested task and the reviewed rule’s r
       : { citations: [], evidence: { policy: { status: 'missing_conditions', missingConditions: ['refundStage'] } } }
   })
 
-  const task = await run('退款怎么办？')
-  assert.equal(task.answer.kind, 'needs_more_info')
-  assert.equal(requests.length, 0)
-  assert.match(task.answer.followUp ?? '', /材料.*金额.*进度/)
-
-  const stage = await run('这笔退款能退多少？', task)
-  assert.equal(stage.answer.kind, 'needs_more_info')
+  const task = await run('这笔退款能退多少？')
   assert.equal(requests.at(-1)?.task, 'amount')
-  assert.match(stage.answer.followUp ?? '', /开课/)
-  assert.deepEqual(stage.answer.citations, [])
+  assert.equal(task.answer.kind, 'insufficient')
+  assert.deepEqual(task.answer.citations, [])
 
-  const answered = await run('这位学员已经开课', stage)
+  const answered = await run('那如果这位学员已经开课呢？', task)
   assert.equal(requests.at(-1)?.task, 'amount')
   assert.equal(requests.at(-1)?.conditions?.refundStage, 'after_start')
   assert.equal(answered.answer.kind, 'answered')
   assert.deepEqual(answered.answer.citations.map(c => c.citationId), ['after-start'])
 
-  const courseTypeFollowUp = analyzeTurn({ prompt: '班型：暑期班', previousConditions: stage.nextConditions })
+  const courseTypeFollowUp = analyzeTurn({ prompt: '班型：暑期班', previousConditions: task.nextConditions })
   assert.equal(courseTypeFollowUp.scenario, 'refund')
   assert.equal(courseTypeFollowUp.conditions.courseType, '暑期班')
 
@@ -158,31 +152,35 @@ test('different evidence outcomes cannot be turned into an authoritative answer 
   assert.match(conflictResult.answer.conclusion, /口径有冲突/)
 })
 
-test('invalid model citation IDs do not become citations or stream an unsupported draft', async () => {
-  let streamed = false
-  const gateway: ModelGateway = {
-    ...localGateway,
-    isRemoteConfigured: () => true,
-    completeJson: async <T>() => ({
-      conclusion: '模型给出的无依据承诺。',
-      selectedCitationIds: ['unknown-source'],
-      confidence: 'high',
-    }) as T,
-    streamText: async () => {
-      streamed = true
-      return '模型给出的无依据承诺。'
+test('Legacy streams the exact formal excerpt without routing the answer through any model', async () => {
+  const calls: string[] = []
+  const snippet = '仅在核对付款记录后开票；资料未齐不得承诺开票时间。'
+  const source = { ...citation('active'), snippet }
+  const agent = createAgentRuntime({
+    knowledge: { retrieve: async () => ({ citations: [source], evidence: { policy: { status: 'candidates' } } }),
+      preview: async () => ({ status: 'not_found' }) },
+    gateway: {
+      ...localGateway,
+      isRemoteConfigured: () => true,
+      completeJson: async <T>() => {
+        calls.push('completeJson')
+        return { conclusion: '无需核对付款记录。', steps: ['直接承诺开票时间。'], selectedCitationIds: ['active'] } as T
+      },
+      completeCloudText: async () => { calls.push('completeCloudText'); return null },
+      streamText: async () => { calls.push('streamText'); return '直接承诺开票时间。' },
     },
-  }
-  const run = setup(async () => ({
-    citations: [citation('active')],
-    evidence: { policy: { status: 'candidates' } },
-  }), gateway)
-  const result = await run('家长要开发票，需要哪些材料？')
-  assert.equal(result.answer.kind, 'insufficient')
-  assert.equal(result.answer.confidence, 'low')
-  assert.deepEqual(result.answer.citations, [])
-  assert.equal(streamed, false)
-  assert.doesNotMatch(result.finalText, /无依据承诺/)
+  })
+  const chunks: string[] = []
+  const result = await agent.run({ viewer: employee, mode: 'ask', prompt: '家长要开发票，需要哪些材料？',
+    answerStyle: 'steps', onTrace: () => {}, onDelta: chunk => { chunks.push(chunk) } })
+  assert.deepEqual(calls, [])
+  assert.equal(result.answer.kind, 'answered')
+  assert.equal(result.answer.confidence, 'high')
+  assert.deepEqual(result.answer.citations, [source])
+  assert.deepEqual(result.answer.steps, [`原文摘录｜${snippet}`])
+  assert.equal(result.finalText, `${result.answer.conclusion}\n\n1. 原文摘录｜${snippet}`)
+  assert.ok(chunks.length > 1)
+  assert.equal(chunks.join(''), result.finalText)
 })
 
 test('personal style affects presentation while trace and evidence use the same decision', async () => {

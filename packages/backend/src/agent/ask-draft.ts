@@ -1,6 +1,7 @@
 import type { CitationItem, RunAnswer } from '@leader/shared'
 import type { KnowledgePurpose, KnowledgeRetrieveResult } from '../knowledge-adapter/port.js'
 import { MISSING_CONDITION_QUESTIONS } from './ask-clarify.js'
+import { answerEvidence } from './evidence-text.js'
 import type { RealtimeQueryKind, UnderstandResult } from './understand.js'
 
 function buildRealtimeAnswer(kind: RealtimeQueryKind | undefined): {
@@ -8,6 +9,13 @@ function buildRealtimeAnswer(kind: RealtimeQueryKind | undefined): {
   steps: string[]
   followUp: string
 } {
+  if (kind === 'learner_record') {
+    return {
+      conclusion: '个别学员的学籍、签到和剩余课时属于实时记录，我无法核实这位学员的当前状态。',
+      steps: ['请到有权限的教务系统核对学籍、考勤或课时流水；如果没有权限，请联系经办教务。'],
+      followUp: '不要仅凭聊天截图判定签到，也不用在这里发送学员姓名或截图。',
+    }
+  }
   if (kind === 'refund_status') {
     return {
       conclusion: '退款审批与到账进度需要查这笔退款的实时记录。目前问答还没有读到该笔记录。',
@@ -30,20 +38,22 @@ function buildRealtimeAnswer(kind: RealtimeQueryKind | undefined): {
     conclusion:
       '周末试听名额、老师排期空档和教室余量属于实时动态库存，知识库不保存实时排班数据，请直接查询教务排课系统实时名额。',
     steps: [
-      '打开教务排课系统的「试听排课看板」，按目标校区、年级学科和周末时段查询当前真实剩余名额与老师空档。',
+      '在教务排课系统按年级、学科和所需时段筛选，核对剩余名额和老师空档。',
       '若系统中显示剩余名额紧张或仅有候补位，先与值班教务确认后再与家长约定时段，避免锁位冲突。',
     ],
-    followUp: '查到具体可用时段后，把校区和线上/线下形式发我，我可以帮你核对对应预约和改期规则。',
+    followUp: '查到可用时段后，可以再核对如何预约或改期。',
   }
 }
 
 export function eligibleCitations(retrieval: KnowledgeRetrieveResult, purpose: KnowledgePurpose): CitationItem[] {
   if (retrieval.matchStatus === 'no_match') return []
-  return retrieval.citations.filter((item) => {
-    if (item.visibility !== 'public' || !item.snippet?.trim() || item.kind === 'judgment') return false
-    if (purpose !== 'mixed' && item.kind !== purpose) return false
+  return retrieval.citations.flatMap((item) => {
+    if (item.visibility !== 'public' || !item.snippet?.trim() || item.kind === 'judgment') return []
+    if (purpose !== 'mixed' && item.kind !== purpose) return []
     const state = retrieval.evidence?.[item.kind]?.status
-    return state === undefined || state === 'candidates'
+    if (state !== undefined && state !== 'candidates') return []
+    const usable = answerEvidence(item)
+    return usable?.snippet ? [usable] : []
   })
 }
 
@@ -82,6 +92,14 @@ export function buildDeterministicDraft(input: {
     }
   }
 
+  if (input.kind === 'needs_verification') {
+    return {
+      conclusion: '现有资料没有覆盖这个问题，需要核对相关依据后再答复。',
+      steps: ['请向负责这项业务的人核实适用依据。'],
+      confidence: 'low',
+    }
+  }
+
   if (input.kind === 'needs_more_info') {
     return {
       conclusion: input.missingConditions.length
@@ -109,7 +127,7 @@ export function buildDeterministicDraft(input: {
   const label = primary.kind === 'policy' ? '可核对的制度' : primary.kind === 'fact' ? '可核对的资料' : '可参考的历史案例'
   return {
     conclusion: `${label}是「${primary.title}」。`,
-    steps: input.citations.map(item => `${item.kind === 'case' ? '案例参考' : '原文摘录'}｜${item.snippet}`),
+    steps: input.citations.flatMap(item => item.kind === 'case' ? (item.snippet ?? '').split('\n') : [`原文摘录｜${item.snippet}`]),
     confidence: primary.kind === 'policy' ? 'high' : 'medium',
   }
 }

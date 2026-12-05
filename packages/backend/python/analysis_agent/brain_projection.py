@@ -24,6 +24,8 @@ def refresh_brain(
         cards, store.records(), source_mode=summary.get("kb_source_mode", "local"),
         extractor_mode=summary.get("extractor_mode", "rule"), embedding_mode=embedding_mode,
     )
+    if isinstance(summary.get("hygiene_report"), dict):
+        graph.source_summary["hygiene_report"] = summary["hygiene_report"]
     paths = write_brain_artifacts(graph, store.root)
     if index_path is not None:
         paths["embeddings_path"] = str(index_path)

@@ -2,7 +2,8 @@ import type { CitationItem } from '@leader/shared'
 import type { BrainCard } from '../brain-bridge/index.js'
 import type { CitationUse, KnowledgeConditions } from '../knowledge-adapter/port.js'
 import type { AskPipelineInput } from './ask-pipeline.js'
-import { analogicalActions, rankCaseDraft, type AnalogicalActionOptions } from './brain-candidates.js'
+import { analogicalActions, isNearDuplicate, rankCaseDraft, type AnalogicalActionOptions } from './brain-candidates.js'
+import { answerEvidence, isEvidenceMetadataTitle } from './evidence-text.js'
 
 export function createEvidenceResolver(run: AskPipelineInput, matches: CitationItem[], conditions: KnowledgeConditions) {
   const live = new Map(matches.filter(item => item.visibility === 'public').map(item => [item.citationId, item]))
@@ -15,7 +16,7 @@ export function createEvidenceResolver(run: AskPipelineInput, matches: CitationI
     if (checked.size >= 256 || !id) return Promise.resolve(null)
     const current = run.knowledge.resolveForAnswer?.(viewer, id, conditions, use)
       ?? Promise.resolve(live.get(id) ?? null)
-    const settled = current.then(item => item?.citationId === id && item.visibility === 'public' ? item : null)
+    const settled = current.then(item => item?.citationId === id && item.visibility === 'public' ? answerEvidence(item) : null)
       .catch(() => null)
     checked.set(key, settled)
     return settled
@@ -25,6 +26,7 @@ export function createEvidenceResolver(run: AskPipelineInput, matches: CitationI
   }
   async function eligibleCards(cards: BrainCard[], use: 'answer' | 'analogy' = 'answer') {
     const verified = await Promise.all(cards.slice(0, 32).map(async card => {
+      if (isEvidenceMetadataTitle(card.title)) return null
       const ids = [...new Set(card.kb_citation_ids ?? [])]
       if (!ids.length) return card
       const synthesis = (card.card_type === 'judgment' && card.id.startsWith('SELF-ARCH-'))
@@ -43,16 +45,18 @@ export function createEvidenceResolver(run: AskPipelineInput, matches: CitationI
 }
 
 export function analogicalDraft(cards: BrainCard[], options?: AnalogicalActionOptions) {
-  if (options?.query && cards.length > 1 && cards.every(c => c.card_type === 'case_summary')) {
+  if (cards.length && cards.every(c => c.card_type === 'case_summary')) {
     const ranked = rankCaseDraft(cards, options)
-    if (ranked.steps.length) return { ...ranked, sourceIds: ranked.used.flatMap(card => card.kb_citation_ids ?? []) }
+    return { ...ranked, sourceIds: ranked.used.flatMap(card => card.kb_citation_ids ?? []) }
   }
   const used: BrainCard[] = []
   const steps: string[] = []
   for (const card of cards) {
-    const fresh = analogicalActions(card, options).filter(step => !steps.includes(step)).slice(0, 3 - steps.length)
+    const actions = card.card_type === 'case_summary' ? rankCaseDraft([card], options).steps : analogicalActions(card, options)
+    const fresh = actions.filter(step => !steps.some(prior => isNearDuplicate(prior, step)))
+      .slice(0, 3 - steps.length)
     if (fresh.length) { steps.push(...fresh); used.push(card) }
     if (steps.length >= 3) break
   }
-  return { steps, used, sourceIds: used.flatMap(card => card.kb_citation_ids ?? []) }
+  return { steps, used, synthesisSteps: undefined, sourceIds: used.flatMap(card => card.kb_citation_ids ?? []) }
 }

@@ -17,7 +17,7 @@ const endpoint = 'https://api.deepseek.com/v1'
 const localConfig = { baseUrl: 'http://127.0.0.1:11434/v1', modelId: 'local-model', modelLabel: 'local-model', supportsImage: false }
 const saved = { provider: 'deepseek', apiKey: 'fixture-key-123', baseUrl: endpoint, modelId: 'deepseek-flash' }
 
-test('saved HTTPS model hot reloads for greetings and grounded presentation, not for Brain decisions', async t => {
+test('saved HTTPS model hot reloads for greetings and grounded presentation without sending private context', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'leader-cloud-chat-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const dbPath = join(dir, 'workspace.db')
@@ -59,26 +59,27 @@ test('saved HTTPS model hot reloads for greetings and grounded presentation, not
   assert.equal(social.finalText, '早上好，你想先聊哪件事？')
   assert.deepEqual(queries, [])
   assert.deepEqual(JSON.parse(requests[0]!.messages[1]!.content), { intent: 'morning' })
-  result = JSON.stringify({ conclusion: '这次可以借鉴相似的交接做法。', steps: ['先把责任人和现有记录核对好。'] })
+  result = JSON.stringify({ conclusion: '这次可以借鉴相似的交接做法。', steps: ['⟦SOURCE_1⟧'] })
   const business = await ask(prompt, 'untrusted-client-model')
   assert.equal(business.answer.confidence, 'medium')
   assert.match(business.finalText, /^这次可以借鉴相似的交接做法。/)
   assert.equal(business.answer.conclusion, '这次可以借鉴相似的交接做法。')
-  assert.deepEqual(business.answer.steps, ['先把责任人和现有记录核对好。'])
+  assert.deepEqual(business.answer.steps, ['先核对责任人和已有记录。'])
   assert.match(queries[0]!, /active-task-secret/)
   assert.deepEqual(JSON.parse(requests[1]!.messages[1]!.content), {
     question: '转岗交接时,手机[手机号]、[姓名],怎么减少重复询问?',
     basis: 'analogy', answerStyle: 'steps', lockedAnswer: {
-      conclusion: '没有可以直接套用的原案，可以参考类似情况的处理方式。', steps: ['先核对责任人和已有记录。'],
+      conclusion: '没有可以直接套用的原案，可以参考类似情况的处理方式。', steps: ['⟦SOURCE_1⟧'],
     },
   })
-  assert.doesNotMatch(JSON.stringify(requests[1]!.messages), /13800138000|张三|user-secret|history-secret|active-task-secret|LOCAL-1|不外发卡片标题/)
+  assert.doesNotMatch(JSON.stringify(requests[1]!.messages), /13800138000|张三|user-secret|history-secret|active-task-secret|LOCAL-1|不外发卡片标题|核对责任人/)
   assert.deepEqual(requests.map(({ dest, model }) => [dest, model]), Array(2).fill([`${endpoint}/chat/completions`, saved.modelId]))
 
+  result = '先别急着答应退款，结合现行书面标准核实情况后再答复家长。'
   await ask('交接时能先给客户承诺退款吗？')
   await ask('早上好', LOCAL_FALLBACK_MODEL_ID)
   await ask('我有个问题')
-  assert.equal(requests.length, 2)
+  assert.equal(requests.length, 3)
 
   for (const unsafe of ['可以直接承诺退款。', '会在 3 天内完成。', '按 SKILL-101 操作。']) {
     result = JSON.stringify({ conclusion: '可以参考一下。', steps: [unsafe] })
@@ -95,7 +96,7 @@ test('saved HTTPS model hot reloads for greetings and grounded presentation, not
   assert.equal(store.getView().cloudChatEnabled, false)
   assert.equal((await ask('早上好')).finalText, '早上好！今天有什么想问的？')
   await ask(prompt)
-  assert.equal(requests.length, 6)
+  assert.equal(requests.length, 7)
 })
 
 test('cloud polishing receives no excerpts and can only return protected steps in their original order', async () => {

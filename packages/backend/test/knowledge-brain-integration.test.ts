@@ -118,16 +118,16 @@ test('connects @leader/knowledge SQLite, Python Brain, and Workbench HTTP end-to
     kb.close()
   }
 
-  // 1. Scoped policy: asks clarifying questions first, then answers with real verified citation
+  // 1. Scoped policy: does not hijack missing conditions with fixed buttons, and answers once matching scope arrives
   assert.equal((await call('/api/conversations', employee, 'POST', { id: 'kb-policy' })).status, 201)
   const r1 = await call('/api/conversations/kb-policy/messages', employee, 'POST', {
     requestId: 'm1', content: '试听课时间冲突要改期，正式规定怎么办理？',
   })
   const s1 = await waitRun(r1.body.runId, employee)
   assert.equal(s1.answer.confidence, 'low')
-  assert.ok(s1.answer.clarifications?.length)
+  assert.equal(s1.answer.clarifications, undefined)
   const r2 = await call('/api/conversations/kb-policy/messages', employee, 'POST', {
-    requestId: 'm2', content: '武汉校区 线下试听',
+    requestId: 'm2', content: '武汉校区 线下试听改期规定是什么？',
   })
   const s2 = await waitRun(r2.body.runId, employee)
   assert.equal(s2.answer.confidence, 'high')
@@ -248,12 +248,11 @@ test('staged passage rules, private visibility, and Brain refundStage clarificat
     requestId: 'rf-1', content: '这笔退款能退多少？',
   })
   const s1 = await waitRun(q1.body.runId, employee)
-  assert.equal(s1.answer.kind, 'needs_more_info')
-  assert.match(s1.answer.followUp ?? '', /开课/)
-  assert.ok(s1.answer.clarifications?.some((c: { id: string }) => c.id === 'clarify-refund-started'))
+  assert.equal(s1.answer.clarifications, undefined)
+  assert.deepEqual(s1.answer.citations, [])
 
   const q2 = await call('/api/conversations/kb-refund/messages', employee, 'POST', {
-    requestId: 'rf-2', content: '这位学员已经开课',
+    requestId: 'rf-2', content: '那如果这位学员已经开课呢？',
   })
   const s2 = await waitRun(q2.body.runId, employee)
   assert.equal(s2.answer.kind, 'answered')

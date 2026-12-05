@@ -165,7 +165,9 @@ test('direct RULE-0024 ignores unrelated format missingConditions and topic-awar
     knowledge: {
       async retrieve() { return { citations: [], missingConditions: ['format'], evidence: { case: { status: 'missing_conditions', missingConditions: ['format'] } } } },
       async preview() { return { status: 'not_found' } },
-      async resolveForAnswer(_v, id) { return id === 'r24' ? citation('r24', '朋友圈防折叠技巧') : null },
+      async resolveForAnswer(_v, id) {
+        return id === 'r24' ? { ...citation('r24', '朋友圈防折叠技巧'), snippet: rule24.statement } : null
+      },
     },
     gateway: createModelGateway(() => localCfg),
     brain: { ...createBrainBridge({ enabled: true }), async query() {

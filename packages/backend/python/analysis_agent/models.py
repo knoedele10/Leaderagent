@@ -97,6 +97,7 @@ class BrainCard:
     status: str = "confirmed"
     confidence: float = 0.70
     updated_at: str = field(default_factory=utc_now_iso)
+    case_distilled: bool = False
 
     def validate_and_normalize(self) -> BrainCard:
         if self.card_type not in CARD_TYPES:
@@ -139,7 +140,10 @@ class BrainCard:
         return self
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        result = asdict(self)
+        if not self.case_distilled:
+            result.pop("case_distilled")
+        return result
 
 
 @dataclass
@@ -193,6 +197,7 @@ def card_from_dict(raw: dict[str, Any]) -> BrainCard:
         cue=raw.get("cue", ""),
         response=raw.get("response", ""),
         steps=list(raw.get("steps", [])),
+        case_distilled=raw.get("case_distilled") is True,
         conditions=dict(raw.get("conditions", {})),
         exclusions=list(raw.get("exclusions", [])),
         decisive_conditions=list(raw.get("decisive_conditions", [])),

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { AuthUser } from '@leader/shared'
 import { detectCampus } from '../agent/understand.js'
+import { assessUpload } from '../agent/material-hygiene.js'
 import type { BrainBridge } from '../brain-bridge/index.js'
 import type { KnowledgeSyncOutcome, LiveKnowledgeRuntime } from '../knowledge-adapter/live-knowledge.js'
 import type { OpsStore } from '../store/ops-store.js'
@@ -93,6 +94,12 @@ export async function ingestSmartMaterial(params: {
   const storedKind = route === 'stage2_chat' ? 'chat_log' : route === 'stage2_interview' ? 'meeting' : 'policy'
   const id = `mat_${randomUUID()}`
 
+  const gated = route !== 'kb_rules' && (route.startsWith('kb_') || requestedKind === 'auto')
+  const hygiene = gated ? assessUpload(name, cleaned) : undefined
+  if (hygiene?.decision === 'reject') {
+    return { rejected: true as const, reason: hygiene.reason, hygieneSummary: hygiene.hygieneSummary }
+  }
+
   if (route === 'kb_rules' && liveKnowledge && liveKnowledge.dbPath !== ':memory:') {
     let rules: unknown
     try { rules = JSON.parse(cleaned) } catch { return invalid('条款规则 JSON 格式无效。') }
@@ -110,7 +117,7 @@ export async function ingestSmartMaterial(params: {
     return { ...pub, channel: 'knowledge_sqlite', resolvedRoute: route, staged: staged.staged }
   }
 
-  if (route.startsWith('kb_') && liveKnowledge && liveKnowledge.dbPath !== ':memory:') {
+  if (route.startsWith('kb_') && route !== 'kb_rules' && liveKnowledge && liveKnowledge.dbPath !== ':memory:') {
     const md = wrapMarkdownForKnowledge(name, route, cleaned)
     let imported
     try { imported = await liveKnowledge.importAdminMarkdown(md) }
@@ -120,7 +127,7 @@ export async function ingestSmartMaterial(params: {
     ops.claimMaterial(id)
     await finishKnowledgeMaterial(ops, id, ref, deferSync ? undefined : syncKnowledge)
     const { sourceId: _s, processingRoute: _p, ...pub } = ops.material(id)!
-    return { ...pub, channel: 'knowledge_sqlite', resolvedRoute: route, ...imported }
+    return { ...pub, channel: 'knowledge_sqlite', resolvedRoute: route, ...imported, ...(hygiene ? { hygieneSummary: hygiene.hygieneSummary } : {}) }
   }
 
   const hash = createHash('sha256').update(`${name}:${Date.now()}`).digest('hex').slice(0, 12)
@@ -136,5 +143,5 @@ export async function ingestSmartMaterial(params: {
     ops.finishMaterial(id, null, '语料分析失败，请核对格式或重试。')
   }
   const { sourceId: _s, processingRoute: _p, ...pub } = ops.material(id)!
-  return { ...pub, channel: 'stage2_ledger', resolvedRoute: route }
+  return { ...pub, channel: 'stage2_ledger', resolvedRoute: route, ...(hygiene ? { hygieneSummary: hygiene.hygieneSummary } : {}) }
 }

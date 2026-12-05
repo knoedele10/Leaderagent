@@ -8,6 +8,19 @@ const uninformativeTerms = new Set([
   '麻烦', '请问', '帮我', '能否', '一下子', '能不能', '可不可以',
 ])
 
+export type KnowledgeRankHint = {
+  query: string
+  scenario?: string
+  task?: string
+}
+
+type Rankable = {
+  citationId?: string
+  title?: string
+  snippet?: string
+  text?: string
+}
+
 export function tokenize(text: string): string[] {
   const normalized = text.normalize('NFKC').toLowerCase()
   const terms = new Set<string>()
@@ -45,6 +58,12 @@ export function buildMatch(query: string): string {
   if (/试听/.test(text) && /(?:直接)?(?:约|排)|改期|改约/.test(text)) {
     aliases.push('预约试听', '核实校区', '可用时段')
   }
+  if (/(改约|改期|调期|时间冲突)/.test(text)) {
+    aliases.push('改约', '备选时间', '试听改期')
+  }
+  if (/(退费|退款)/.test(text)) {
+    aliases.push('退款材料', '退费金额', '退款流程')
+  }
   const terms = tokenize(text).slice(0, 32)
   return [...new Set([...terms, ...tokenize(aliases.join(' '))])].map(term => `"${term}"`).join(' OR ')
 }
@@ -53,9 +72,28 @@ export function isTrialBookingRequest(scenario?: string, task?: string): boolean
   return scenario === 'trial' && task === 'booking'
 }
 
+export function isTrialRescheduleRequest(query: string, scenario?: string, task?: string): boolean {
+  if (task === 'reschedule') return true
+  const text = query.normalize('NFKC')
+  if (!/(改约|改期|调期|时间冲突|冲突了)/.test(text)) return false
+  if (scenario && scenario !== 'trial') return false
+  return scenario === 'trial' || /试听|体验|约过|预约|上课时间/.test(text)
+}
+
+export function isRefundRequest(query: string, scenario?: string, task?: string): boolean {
+  if (scenario === 'refund') return true
+  if (task === 'amount' && /(退费|退款)/.test(query)) return true
+  return /(退费|退款)/.test(query)
+}
+
 /** Passages that explain how to book / verify a trial slot. */
 export function passageLooksLikeTrialBooking(text: string): boolean {
-  return /预约试听|试听前核实|可用时段|场次未确认|改约|排期|核实适用校区|试听交接|已约的?试听/.test(text)
+  return /预约试听|试听前核实|可用时段|场次未确认|排期|核实适用校区|试听交接|已约的?试听/.test(text)
+}
+
+/** Passages / cases about changing an existing trial appointment. */
+export function passageLooksLikeTrialReschedule(text: string): boolean {
+  return /改约|改期|调期|时间冲突|重新预约|备选时间|取消或需改期|怎么跟进改约|enrollment-p04|workbook-k02/i.test(text)
 }
 
 /** Enrollment payment / pricing SOP that FTS often ranks above trial booking. */
@@ -66,19 +104,65 @@ export function passageLooksLikeEnrollmentPayment(text: string): boolean {
     || /优惠价\s*\*{0,2}[\d,，]+/.test(text)
 }
 
-/** Prefer booking evidence; drop enrollment-payment noise when a booking hit exists. */
-export function preferTrialBookingItems<T extends { citationId?: string; title?: string; snippet?: string; text?: string }>(
+/** Refund / transfer process and amount handling. */
+export function passageLooksLikeRefund(text: string): boolean {
+  return /funding-refund|case-draft-refund|标准退款|退款材料|退费金额|退费问题|退款截图|退款时限|退款流程|workbook-k0[56]|退费申请/i.test(text)
+    || (/(退费|退款)/.test(text) && /金额|材料|到账|申请|核对|截图|时限/.test(text))
+}
+
+/** Docs that steal refund ranking without answering amount / process. */
+export function passageLooksLikeRefundNoise(text: string): boolean {
+  if (passageLooksLikeRefund(text)) return false
+  return /teaching-supervision|teaching-review|enrollment-(?:online|offline)|收款码|价格披露|班型与时长|红黄线|优惠价|原价\s*\*{0,2}[\d,，]+/i.test(text)
+}
+
+function itemSignal(item: Rankable): string {
+  return `${item.citationId ?? ''}\n${item.title ?? ''}\n${item.snippet ?? ''}\n${item.text ?? ''}`
+}
+
+function preferBySignal<T extends Rankable>(
   items: readonly T[],
+  good: (signal: string) => boolean,
+  bad: (signal: string) => boolean,
 ): T[] {
   if (items.length <= 1) return [...items]
-  const signal = (item: T) => `${item.citationId ?? ''}\n${item.title ?? ''}\n${item.snippet ?? ''}\n${item.text ?? ''}`
-  const booking = items.filter(item => passageLooksLikeTrialBooking(signal(item)))
-  const withoutPayment = items.filter(item => !passageLooksLikeEnrollmentPayment(signal(item)))
-  if (booking.length) {
-    const rest = withoutPayment.filter(item => !booking.includes(item))
-    return [...booking, ...rest]
+  const preferred = items.filter(item => good(itemSignal(item)))
+  const withoutBad = items.filter(item => !bad(itemSignal(item)))
+  if (preferred.length) {
+    return [...preferred, ...withoutBad.filter(item => !preferred.includes(item))]
   }
-  return withoutPayment.length ? [...withoutPayment] : [...items]
+  return withoutBad.length ? [...withoutBad] : [...items]
+}
+
+/** Prefer booking evidence; drop enrollment-payment noise when a booking hit exists. */
+export function preferTrialBookingItems<T extends Rankable>(items: readonly T[]): T[] {
+  return preferBySignal(items, passageLooksLikeTrialBooking, passageLooksLikeEnrollmentPayment)
+}
+
+export function preferTrialRescheduleItems<T extends Rankable>(items: readonly T[]): T[] {
+  return preferBySignal(items, passageLooksLikeTrialReschedule, passageLooksLikeEnrollmentPayment)
+}
+
+export function preferRefundItems<T extends Rankable>(items: readonly T[]): T[] {
+  return preferBySignal(items, passageLooksLikeRefund, passageLooksLikeRefundNoise)
+}
+
+/** Apply the strongest request-shaped preference for retrieve ranking. */
+export function preferKnowledgeItems<T extends Rankable>(
+  items: readonly T[],
+  hint: KnowledgeRankHint,
+): T[] {
+  const query = hint.query ?? ''
+  if (isRefundRequest(query, hint.scenario, hint.task)) {
+    return preferRefundItems(items)
+  }
+  if (isTrialRescheduleRequest(query, hint.scenario, hint.task)) {
+    return preferTrialRescheduleItems(items)
+  }
+  if (isTrialBookingRequest(hint.scenario, hint.task)) {
+    return preferTrialBookingItems(items)
+  }
+  return [...items]
 }
 
 export function decodeScope(raw: string): KnowledgeScope {

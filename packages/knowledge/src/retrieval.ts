@@ -41,8 +41,44 @@ export function buildMatch(query: string): string {
   if (/约.{0,4}(?:试一节|体验课)/.test(text)) {
     aliases.push('预约试听')
   }
+  // “能不能直接排试听 / 怎么回” should bias lexical search toward booking checks, not enrollment pricing.
+  if (/试听/.test(text) && /(?:直接)?(?:约|排)|改期|改约/.test(text)) {
+    aliases.push('预约试听', '核实校区', '可用时段')
+  }
   const terms = tokenize(text).slice(0, 32)
   return [...new Set([...terms, ...tokenize(aliases.join(' '))])].map(term => `"${term}"`).join(' OR ')
+}
+
+export function isTrialBookingRequest(scenario?: string, task?: string): boolean {
+  return scenario === 'trial' && task === 'booking'
+}
+
+/** Passages that explain how to book / verify a trial slot. */
+export function passageLooksLikeTrialBooking(text: string): boolean {
+  return /预约试听|试听前核实|可用时段|场次未确认|改约|排期|核实适用校区|试听交接|已约的?试听/.test(text)
+}
+
+/** Enrollment payment / pricing SOP that FTS often ranks above trial booking. */
+export function passageLooksLikeEnrollmentPayment(text: string): boolean {
+  return /enrollment-(?:online|offline)/i.test(text)
+    || /审核报名|收款码|价格披露|付款备注|支付记录/.test(text)
+    || /原价\s*\*{0,2}[\d,，]+/.test(text)
+    || /优惠价\s*\*{0,2}[\d,，]+/.test(text)
+}
+
+/** Prefer booking evidence; drop enrollment-payment noise when a booking hit exists. */
+export function preferTrialBookingItems<T extends { citationId?: string; title?: string; snippet?: string; text?: string }>(
+  items: readonly T[],
+): T[] {
+  if (items.length <= 1) return [...items]
+  const signal = (item: T) => `${item.citationId ?? ''}\n${item.title ?? ''}\n${item.snippet ?? ''}\n${item.text ?? ''}`
+  const booking = items.filter(item => passageLooksLikeTrialBooking(signal(item)))
+  const withoutPayment = items.filter(item => !passageLooksLikeEnrollmentPayment(signal(item)))
+  if (booking.length) {
+    const rest = withoutPayment.filter(item => !booking.includes(item))
+    return [...booking, ...rest]
+  }
+  return withoutPayment.length ? [...withoutPayment] : [...items]
 }
 
 export function decodeScope(raw: string): KnowledgeScope {

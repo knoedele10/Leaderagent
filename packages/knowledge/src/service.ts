@@ -17,7 +17,14 @@ import type {
   WithdrawMemoryInput,
 } from './contracts.js'
 import { isSearchablePassage, KnowledgeStore, type KnowledgePassage } from './knowledge.js'
-import { retrievalLimit, selectScopedMatches } from './retrieval.js'
+import {
+  isTrialBookingRequest,
+  passageLooksLikeEnrollmentPayment,
+  passageLooksLikeTrialBooking,
+  preferTrialBookingItems,
+  retrievalLimit,
+  selectScopedMatches,
+} from './retrieval.js'
 import { checkRule, KnowledgeRuleStore, mayReadRule } from './rules.js'
 import { SharedMemoryStore } from './shared-memory.js'
 
@@ -43,6 +50,17 @@ function appliesToDocument(passage: KnowledgePassage, conditions: SearchConditio
     delete documentConditions.format
   }
   return selectScopedMatches([passage], documentConditions)
+}
+
+function preferTrialBookingPassages<T extends { passage: KnowledgePassage }>(rows: readonly T[]): T[] {
+  if (rows.length <= 1) return [...rows]
+  const signal = (passage: KnowledgePassage) => `${passage.documentId}\n${passage.title}\n${passage.text}`
+  const booking = rows.filter(row => passageLooksLikeTrialBooking(signal(row.passage)))
+  const withoutPayment = rows.filter(row => !passageLooksLikeEnrollmentPayment(signal(row.passage)))
+  if (booking.length) {
+    return [...booking, ...withoutPayment.filter(row => !booking.includes(row))]
+  }
+  return withoutPayment.length ? [...withoutPayment] : [...rows]
 }
 
 /** Role-aware entry point for the backend. Imports and sample inspection use KnowledgeStore. */
@@ -80,7 +98,10 @@ export class KnowledgeService {
     const sharedCases = cases && sharedCaseSlots > 0
       ? this.memories.search(viewer, request.query, conditions, 'case')
       : undefined
-    const documents = [...(policies?.hits ?? []), ...(facts?.hits ?? []), ...(cases?.hits ?? [])]
+    const combined = [...(policies?.hits ?? []), ...(facts?.hits ?? []), ...(cases?.hits ?? [])]
+    const documents = isTrialBookingRequest(request.scenario, request.task)
+      ? preferTrialBookingItems(combined)
+      : combined
     const exclusions = { scope: 0, condition: 0, missing: 0 }
     for (const group of [policies, facts, cases]) {
       if (!group) continue
@@ -125,12 +146,15 @@ export class KnowledgeService {
       return
     }
 
+    const rows: Array<{ passage: KnowledgePassage; rule: KnowledgeRule | undefined }> = []
     for (const passage of this.documents.reviewedCandidates(query, conditions, kind)) {
       const rule = this.rules.find(documentCitationId(passage.documentId, passage.version, passage.passageId))
       if (!mayReadRule(rule, viewer)) continue
       if (rule && ((scenario && rule.scenario !== scenario) || (task && rule.task && rule.task !== task))) continue
-      yield { passage, rule }
+      rows.push({ passage, rule })
     }
+    const ordered = isTrialBookingRequest(scenario, task) ? preferTrialBookingPassages(rows) : rows
+    yield* ordered
   }
 
   private candidates(request: KnowledgeRetrieveInput, kind?: KnowledgeDocumentKind): Candidates {

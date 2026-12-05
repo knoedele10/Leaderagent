@@ -108,6 +108,24 @@ CREATE TABLE IF NOT EXISTS experience_candidates (
   created_at TEXT NOT NULL,
   UNIQUE(user_id, answer_id)
 );
+
+CREATE TABLE IF NOT EXISTS interview_sessions (
+  conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  round_code TEXT NOT NULL,
+  direction TEXT CHECK (direction IN ('business', 'people', 'foundation', 'playbook', 'preference', 'capability')),
+  topic TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'summarizing', 'awaiting_confirm', 'archived')),
+  takeaways_json TEXT,
+  archived_at TEXT,
+  archived_card_ids_json TEXT,
+  confirm_request_id TEXT,
+  confirm_digest TEXT,
+  confirm_result_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_interview_sessions_user ON interview_sessions(user_id, created_at ASC);
 `
 
 export function openWorkbenchDatabase(path?: string): DatabaseSync {

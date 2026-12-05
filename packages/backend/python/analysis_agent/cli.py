@@ -17,6 +17,7 @@ from .embedding_projection import refresh_published_embeddings
 from .extractor import extract_cards_from_records
 from .graph_builder import query_graph
 from .ingestor import KINDS, parse_material, read_material
+from .interview_cards import handle_interview_action
 from .kb_reader import load_kb_records
 from .llm_client import OllamaJsonClient
 from .loopback_http import is_loopback_url
@@ -169,6 +170,9 @@ def handle_stdio_payload(payload: dict[str, Any]) -> dict[str, Any]:
         if action == "receipt":
             return operation_receipt(root, str(payload.get("request_id", "")), str(payload.get("whisper_id", "")))
         return {"ok": True, "whispers": pending_reviews(root)}
+    if action in {"check_interview_conflicts", "publish_interview"}:
+        root = Path(payload.get("brain_dir") or payload.get("out_dir") or DEFAULT_BRAIN)
+        return handle_interview_action(action, payload, root)
     raise ValueError(f"Unsupported stdio action: {action!r}")
 
 

@@ -17,7 +17,9 @@ import { generateGroundedModelReply, type PublicReplyReference } from './model-r
 import { generateOpenClarification } from './open-clarification.js'
 import { isRelevantLive } from './live-relevance.js'
 import { fitsTurnFocus } from './turn-intents.js'
-import { hasSubstantiveHistory, TALK_TRACK_REQUEST } from './understand.js'
+import { TALK_TRACK_REQUEST } from './understand.js'
+import { buildClarifyDialogue, evaluateDetailClarify } from './detail-clarify.js'
+import { collectAdminReferences, formatCitationReference } from './reference-format.js'
 
 export async function executeLegacyAsk(params: {
   input: AskPipelineInput
@@ -80,20 +82,31 @@ export async function executeLegacyAsk(params: {
   const verifyUnmatched = unmatchedSubject
   const canUseModel = Boolean(input.gateway.completeCloudText && input.modelId !== LOCAL_FALLBACK_MODEL_ID
     && (!input.gateway.canUseLocalModel?.() || input.gateway.isRemoteConfigured()))
-  const stopTaiChi = canUseModel && (
-    (hasSubstantiveHistory(input.historyTurns) && !turn.prior?.pendingQuestion)
-    || (activeClarifyRounds >= 1 && activeClarifyRounds < MAX_CLARIFY_ROUNDS)
-    || TALK_TRACK_REQUEST.test(turn.currentQuestion)
-  )
-  const briefNoMatch = !canUseModel && !understanding.requiresOfficialPolicy && publicCitations.length === 0
-    && !/[a-z0-9]{2,}|[吗么？?]|哪些|什么|步骤/iu.test(turn.currentQuestion) && [...turn.currentQuestion.trim()].length <= 12
-  const shouldClarify = usesKnowledge && !conflict && !noPolicyCommitmentBlock && !verifyUnmatched && !riskFlagSet.size
-    && !stopTaiChi && ((understanding.isUnderspecified && !refinedSupport) || briefNoMatch)
-  const inClarificationStage = shouldClarify && activeClarifyRounds < MAX_CLARIFY_ROUNDS
-  const clarifyCapped = shouldClarify && !inClarificationStage
   const fallbackCitations = pickFallbackCitations(publicCitations, understanding.purpose)
+  const evalClarify = evaluateDetailClarify({
+    prompt: turn.currentQuestion, understanding, rounds: activeClarifyRounds, canUseModel, continuing: turn.continuing,
+    hasPendingQuestion: Boolean(turn.prior?.pendingQuestion), refined: refinedSupport,
+    underspecified: understanding.isUnderspecified && !refinedSupport, conflict, highRisk: riskFlagSet.size > 0,
+    specificUnmatched: verifyUnmatched, hasDirectAnswer: fallbackCitations.length > 0, allowAnalogy: false,
+    provisionalCount: 0, historyTurns: input.historyTurns,
+  })
+  let shouldClarify = usesKnowledge && !noPolicyCommitmentBlock && evalClarify.needClarify
+  let inClarificationStage = shouldClarify && evalClarify.clarifying
   const preferTalkTrack = understanding.purpose === 'case' || understanding.scenario === 'family_communication'
     || TALK_TRACK_REQUEST.test(input.prompt)
+
+  const dialogue = inClarificationStage ? buildClarifyDialogue(input.historyTurns, activeClarifyRounds) : []
+  const open = inClarificationStage
+    ? await generateOpenClarification(input, {
+        query: dialogue.length ? effectiveQuery : turn.currentQuestion,
+        ...(dialogue.length ? { dialogue, latestAnswer: turn.currentQuestion, round: activeClarifyRounds + 1, allowReadyDecision: evalClarify.allowReadyDecision } : {}),
+      })
+    : undefined
+  if (open?.value?.ready) {
+    shouldClarify = false
+    inClarificationStage = false
+  }
+  const clarifyCapped = shouldClarify && !inClarificationStage
 
   let kind: NonNullable<RunAnswer['kind']>
   if (understanding.intent === 'realtime_record') kind = verifiedRecord ? 'answered' : 'needs_verification'
@@ -112,7 +125,11 @@ export async function executeLegacyAsk(params: {
         const usable = answerEvidence(item)
         return usable?.snippet ? [usable] : []
       }).slice(0, 3)
-    const publicRefs: PublicReplyReference[] = candidateCitations.map(c => ({ title: c.title, content: c.snippet ?? c.title }))
+    const publicRefs: PublicReplyReference[] = candidateCitations.map(c => {
+      const structured = formatCitationReference(c)
+      return { title: c.title, content: c.snippet ?? c.title, ...(structured ? { structured } : {}) }
+    })
+    const traceRefs = collectAdminReferences({ citations: candidateCitations })
     const notes = [
       ...(understanding.intent === 'realtime_record' ? ['当前未接入实时订单/排班/学籍流水系统，无法直接查询个人或实时余量数据'] : []),
       ...(conflict ? ['检索到的公开资料存在不同口径，请提醒核对现行版本'] : []),
@@ -141,7 +158,7 @@ export async function executeLegacyAsk(params: {
         }),
         ...(leaderTrace ? { leaderTrace } : {}),
       }
-      await traceComposition(input, undefined)
+      await traceComposition(input, undefined, undefined, { matchMode: 'none', references: traceRefs })
       await emitChunkedText(reply.value, input.onDelta, input.signal)
       return { answer, finalText: reply.value }
     }
@@ -153,9 +170,7 @@ export async function executeLegacyAsk(params: {
   })
   const finalCitations = kind === 'answered' ? fallbackCitations : []
 
-  // Models may phrase an open question, but never receive Legacy evidence or carried-over context.
-  const open = inClarificationStage
-    ? await generateOpenClarification(input, { query: turn.currentQuestion }) : undefined
+  // Clarifications are already fetched above when inClarificationStage is active.
   const clarifications = inClarificationStage
     ? open?.value?.clarifications ?? buildContextualClarifications([]) : []
   const finalFollowUp = open?.value?.followUp ?? followUp
@@ -180,7 +195,8 @@ export async function executeLegacyAsk(params: {
   }
 
   ensureNotAborted()
-  await traceComposition(input, open?.reason)
+  const traceRefs = collectAdminReferences({ citations: finalCitations })
+  await traceComposition(input, open?.reason, undefined, traceRefs.length ? { matchMode: 'none', references: traceRefs } : undefined)
 
   const finalText = formatStreamableReplyText(answer, input.answerStyle)
   await emitChunkedText(finalText, input.onDelta, input.signal)

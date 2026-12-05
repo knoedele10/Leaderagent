@@ -83,7 +83,7 @@ test('public CASE uses the selected model as natural talk-track, strips IDs, and
   assert.deepEqual(valid.answer.steps, [])
   assert.deepEqual(valid.answer.citations.map(c => c.citationId), [citation.citationId])
   const sent = JSON.parse(outbound[0]!)
-  assert.match(sent.references[0]?.content ?? '', /核对预约记录/)
+  assert.match([sent.references[0]?.summary, ...(sent.references[0]?.points ?? [])].join(' '), /核对预约记录/)
   assert.match(sent.question, /预约/u)
   assert.doesNotMatch(outbound[0]!, /CASE-SYNTH|synthetic-case/)
   assert.equal((states.at(-1) as { caseSynthesis?: string })?.caseSynthesis, 'applied')
@@ -154,7 +154,8 @@ test('detail after a lengthy opening outranks the overview and stays off the det
   const answer = await agent.run({ ...run, prompt })
   assert.equal(calls.length, 1)
   assert.equal((calls[0] as { question?: string }).question, prompt.replace('，', ',').replace('？', '?'))
-  assert.ok((calls[0] as { references?: Array<{ content: string }> }).references?.some(r => r.content.includes(detail.replaceAll('，', ','))))
+  assert.ok((calls[0] as { references?: Array<{ summary?: string; points?: string[] }> }).references?.some(r =>
+    [r.summary, ...(r.points ?? [])].some(text => text?.includes(detail.replaceAll('，', ',')))))
   assert.equal(answer.answer.conclusion, reply)
   assert.deepEqual(answer.answer.steps, [])
   assert.equal(answer.answer.citations[0]?.citationId, citation.citationId)

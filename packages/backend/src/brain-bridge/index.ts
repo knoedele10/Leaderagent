@@ -5,7 +5,8 @@ import { createStdioClient } from './stdio-client.js'
 import { createVectorRefresh } from './vector-refresh.js'
 import { queueBrainWrite } from './write-queue.js'
 import { isBrainQuery, isRecord, isStringArray, isWhisper, validDecision } from './types.js'
-import type { BrainBridge, BrainPublish, BrainReceipt, BrainReply } from './types.js'
+import type { BrainBridge, BrainInterviewItemInput, BrainPublish, BrainReceipt, BrainReply } from './types.js'
+import type { InterviewConflictItem } from '@leader/shared'
 
 export * from './types.js'
 
@@ -63,6 +64,7 @@ export function createBrainBridge(options: {
         matched_cards: v.matched_cards.filter(card => card.tags.visibility === 'public'),
         matched_skills: v.matched_skills.filter(card => card.tags.visibility === 'public'),
         private_cards: viewerRole === 'leader' ? v.private_cards : [],
+        ...(v.style_guidance ? { style_guidance: v.style_guidance } : {}),
         provisional_references: v.provisional_references.filter(ref => ref.visibility === 'public' || viewerRole === 'leader'),
         ...(isStringArray(v.matched_archetypes) ? { matched_archetypes: v.matched_archetypes } : {}),
         used_semantic_index: Boolean(v.used_semantic_index),
@@ -94,6 +96,58 @@ export function createBrainBridge(options: {
       const result = publish(res.value)
       if (result && result.card_ids.length > result.whisper_ids.length) refresh?.schedule()
       return result ? { ok: true, value: result } : invalid
+    },
+    async checkInterviewConflicts({ items, signal }) {
+      const mapped = items.map(item => ({
+        id: item.id, title: item.title ?? '', cue: item.cue, response: item.response,
+        target_type: item.targetType ?? '', disposition: item.disposition,
+        ...(item.conditions ? { conditions: item.conditions } : {}),
+      }))
+      const res = await call({ action: 'check_interview_conflicts', items: mapped }, signal)
+      if (!res.ok) return res
+      const data = res.value
+      if (!isRecord(data) || data.ok !== true || !isRecord(data.conflicts)) return invalid
+      const parsed: Record<string, InterviewConflictItem[]> = {}
+      for (const [id, rawList] of Object.entries(data.conflicts)) {
+        if (!Array.isArray(rawList)) return invalid
+        parsed[id] = rawList.filter(isRecord).flatMap(entry =>
+          typeof entry.card_id === 'string' && typeof entry.card_title === 'string'
+          && typeof entry.card_type === 'string' && typeof entry.statement === 'string'
+          && typeof entry.is_policy === 'boolean' && typeof entry.reason === 'string'
+            ? [{ cardId: entry.card_id, cardTitle: entry.card_title, cardType: entry.card_type,
+              statement: entry.statement, isPolicy: entry.is_policy, reason: entry.reason }]
+            : [])
+      }
+      return { ok: true, value: parsed }
+    },
+    async publishInterview({ requestId, conversationId, roundCode, leaderId, direction, items, mode }) {
+      const toSnake = (item: BrainInterviewItemInput) => ({
+        id: item.id, title: item.title ?? '', leader_quote: item.leaderQuote, cue: item.cue, response: item.response,
+        conditions_note: item.conditionsNote ?? '', exceptions_note: item.exceptionsNote ?? '',
+        ...(item.conditions ? { conditions: item.conditions } : {}), disposition: item.disposition,
+        ...(item.targetType ? { target_type: item.targetType } : {}),
+        ...(item.visibility ? { visibility: item.visibility } : {}),
+        ...(item.conflictResolution ? { conflict_resolution: item.conflictResolution } : {}),
+        ...(item.conflictTargetId ? { conflict_target_id: item.conflictTargetId } : {}),
+      })
+      const res = await write({
+        action: 'publish_interview', request_id: requestId, conversation_id: conversationId,
+        round_code: roundCode, leader_id: leaderId, ...(direction ? { direction } : {}),
+        items: items.map(toSnake), mode: mode ?? 'rule',
+      })
+      if (!res.ok) return res
+      const v = res.value
+      if (!isRecord(v) || v.ok !== true || !isStringArray(v.card_ids) || !isStringArray(v.superseded_ids)
+        || !isRecord(v.counts) || typeof v.duplicate !== 'boolean') return invalid
+      if (v.card_ids.length) refresh?.schedule()
+      return { ok: true, value: {
+        cardIds: v.card_ids, supersededIds: v.superseded_ids, duplicate: v.duplicate,
+        counts: {
+          principle: Number(v.counts.principle ?? 0), case: Number(v.counts.case ?? 0),
+          style: Number(v.counts.style ?? 0), entity: Number(v.counts.entity ?? 0),
+          discarded: Number(v.counts.discarded ?? 0),
+        },
+      } }
     },
     async listWhispers() {
       const res = await call({ action: 'list_whispers' })

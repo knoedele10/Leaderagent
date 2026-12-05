@@ -202,6 +202,14 @@ def query_graph(
     confidence = "low" if blocked or match_mode == "none" else (
         "high" if any(by_id[cid].card_type == "policy_rule" for cid in direct_seeds) else "medium"
     )
+    style_cards = sorted(
+        (c for c in visible.cards if c.card_type == "style" and c.tags.visibility == "public"),
+        key=lambda c: (not c.id.startswith("LOCAL-"), -c.confidence, c.id),
+    )
+    style_guidance = [
+        (c.statement or c.response).strip()
+        for c in style_cards if (c.statement or c.response).strip()
+    ][:5]
     return {
         "viewer_role": viewer_role, "match_mode": match_mode, "recommended_confidence": confidence,
         "matched_archetypes": matched_archetypes, "detected_risks": list(risks), "query_risks": query_risks,
@@ -209,6 +217,7 @@ def query_graph(
         "used_semantic_index": any(s.cosine is not None for s in scores.values()),
         "seed_ids": seeds, "direct_seed_ids": direct_seeds,
         "matched_skills": matched_skills, "matched_cards": matched_cards, "private_cards": private_cards,
+        "style_guidance": style_guidance,
         "guardrail_alerts": alerts, "kb_citation_ids": list(citations),
         "transfer_guidance": _build_transfer_guidance(
             match_mode, transfer, matched_cards, matched_skills, list(citations), graph.kb_anchors, alerts,

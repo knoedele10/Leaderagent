@@ -23,11 +23,20 @@ const socialReplies: Record<SocialIntent, string> = {
   identity: '我是 Leader 工作分身，可以帮你核对流程、梳理业务问题。',
 }
 
+export type TraceCompositionExtra = Pick<KnowledgeDecisionTrace, 'matchMode' | 'references' | 'styleGuidance'>
+
 export async function traceComposition(run: Pick<AskPipelineInput, 'onTrace'>, reason?: ModelFallbackReason,
-  caseSynthesis?: KnowledgeDecisionTrace['caseSynthesis']) {
-  const metadata: KnowledgeDecisionTrace & { modelFallbackReason?: ModelFallbackReason } = { candidateCount: 0,
-    ...(reason ? { modelFallbackReason: reason } : {}), ...(caseSynthesis ? { caseSynthesis } : {}) }
-  await run.onTrace('composing', reason || caseSynthesis ? metadata : undefined)
+  caseSynthesis?: KnowledgeDecisionTrace['caseSynthesis'], extra?: TraceCompositionExtra) {
+  const hasExtra = Boolean(extra && (extra.matchMode || extra.references?.length || extra.styleGuidance?.length))
+  const metadata: KnowledgeDecisionTrace & { modelFallbackReason?: ModelFallbackReason } = {
+    candidateCount: extra?.references?.length ?? 0,
+    ...(reason ? { modelFallbackReason: reason } : {}),
+    ...(caseSynthesis ? { caseSynthesis } : {}),
+    ...(extra?.matchMode ? { matchMode: extra.matchMode } : {}),
+    ...(extra?.references?.length ? { references: extra.references } : {}),
+    ...(extra?.styleGuidance?.length ? { styleGuidance: extra.styleGuidance } : {}),
+  }
+  await run.onTrace('composing', reason || caseSynthesis || hasExtra ? metadata : undefined)
 }
 
 export async function presentWithCloud<T>(run: ReplyRun, makePayload: () => unknown, systemPrompt: string,

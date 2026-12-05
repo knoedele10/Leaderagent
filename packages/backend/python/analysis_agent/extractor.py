@@ -7,6 +7,7 @@ from collections.abc import Mapping
 
 from .archetypes import detect_archetypes, synthesize_archetype_cards
 from .case_distiller import CaseDistillations, CaseDistiller
+from .fact_chunker import link_document_chunks, split_knowledge_chunks, wire_chunk_siblings
 from .kb_reader import RawKnowledgeRecord
 from .llm_client import OllamaJsonClient
 from .models import BrainCard, CardRelation, CardTags, compute_confidence, utc_now_iso
@@ -28,7 +29,7 @@ def _kind_mapping(kind: str, role: str = "") -> tuple[str, str, str, str]:
         return "judgment", "SELF", "决策原则", "interview"
     if kind == "case" or (kind == "fact" and role == RAW_CHAT):
         return "case_summary", "CASE", "习惯", "document"
-    return "policy_rule", "RULE", "决策原则", "document"
+    return "policy_rule", "RULE", "业务事实" if kind == "fact" else "决策原则", "document"
 
 
 def _make_entity_card(ent: dict[str, object], cite_id: str, now_iso: str) -> BrainCard:
@@ -73,6 +74,7 @@ def _build_base_cards(
     entity_cards: dict[str, BrainCard] = {}
     entity_sources: dict[str, list[str]] = defaultdict(list)
     counters: dict[str, int] = defaultdict(int)
+    chunk_groups: list[list[BrainCard]] = []
 
     for rec in records:
         outcome = hygiene(rec.title, rec.text)
@@ -86,67 +88,64 @@ def _build_base_cards(
             continue
         cleaned = str(outcome["cleaned_text"])
         kept_records.append(rec)
-        steps = list(outcome["steps"]) or extract_steps(cleaned)
+        base_steps = list(outcome["steps"]) or extract_steps(cleaned)
+        chunks = split_knowledge_chunks(rec.title, cleaned, rec.kind, role, base_steps)
         report.kept += 1
         report.dropped_noisy_lines += int(outcome["dropped_noisy"])
         report.deduped_steps += int(outcome["deduped"])
-        full_text = "\n".join(p for p in (rec.title, rec.context, cleaned) if p)
-        scenario = str(rec.rule.get("scenario", "")) if isinstance(rec.rule, dict) else ""
-        topics = detect_topics(full_text, category=rec.category, scenario=scenario)
-        scenes = detect_scenes(full_text, category=rec.category, scenario=scenario)
-        archetypes = detect_archetypes(full_text)
-        risks = detect_risks(full_text)
-        qtypes = detect_question_types(rec.kind, full_text)
-        conditions, exclusions, decisive = extract_conditions(rec)
         card_type, prefix, category, source_level = _kind_mapping(rec.kind, role)
         counters[prefix] += 1
-        card_id = f"{prefix}-{counters[prefix]:04d}"
-
-        relations: list[CardRelation] = []
-        for ent in detect_entities_in_text(full_text):
-            ent_id = str(ent["id"])
-            relations.append(CardRelation("INVOLVES_ENTITY", ent_id))
-            entity_sources[ent_id].append(rec.citation_id)
-            if ent_id not in entity_cards:
-                entity_cards[ent_id] = _make_entity_card(ent, rec.citation_id, now_iso)
-
+        base_num = f"{prefix}-{counters[prefix]:04d}"
         vis = rec.visibility if rec.visibility in ("public", "private") else "public"
+        conditions, exclusions, decisive = extract_conditions(rec)
+        scenario = str(rec.rule.get("scenario", "")) if isinstance(rec.rule, dict) else ""
         notes = [*exclusions]
         if rec.context and rec.context not in notes:
             notes.append(rec.context)
         boundary = "；".join(notes) if notes else ""
-        card = BrainCard(
-            id=card_id,
-            card_type=card_type,
-            title=rec.title,
-            statement=steps[0] if steps else rec.title,
-            cue=f"涉及{'、'.join(scenes)}场景，且{rec.locator or '命中对应规则'}",
-            response=cleaned,
-            steps=steps,
-            conditions=conditions,
-            exclusions=exclusions,
-            decisive_conditions=decisive,
-            boundary_note=boundary,
-            tags=CardTags(
-                category=category,
-                stability="相对稳定",
-                visibility=vis,
-                question_types=qtypes,
-                topics=topics,
-                scenes=scenes,
-                archetypes=archetypes,
-                risks=risks,
-            ),
-            relations=relations,
-            kb_citation_ids=[rec.citation_id, *rec.source_citation_ids],
-            quote=rec.text,
-            status="confirmed" if rec.status == "reviewed" else "unconfirmed",
-            confidence=compute_confidence(source_level, confirmed=rec.status == "reviewed"),
-            updated_at=now_iso,
-        ).validate_and_normalize()
-        cards.append(card)
-        if distiller is not None and card_type == "case_summary" and role == RAW_CHAT and rec.visibility == "public":
-            cases[rec.citation_id] = (rec, card)
+        siblings: list[BrainCard] = []
+
+        for idx, chunk in enumerate(chunks, start=1):
+            c_text, c_steps = str(chunk["text"]), list(chunk["steps"])
+            c_sub, g_tag = str(chunk["subtitle"]), str(chunk["group_tag"])
+            c_title = f"{rec.title} · {c_sub}" if len(chunks) > 1 and c_sub else rec.title
+            card_id = f"{base_num}-C{idx}" if len(chunks) > 1 else base_num
+            full_text = "\n".join(p for p in (c_title, rec.context, c_text) if p)
+            topics = detect_topics(full_text, category=rec.category, scenario=scenario)
+            if g_tag and g_tag not in topics:
+                topics = [*topics, g_tag]
+            scenes = detect_scenes(full_text, category=rec.category, scenario=scenario)
+            relations: list[CardRelation] = []
+            for ent in detect_entities_in_text(full_text):
+                ent_id = str(ent["id"])
+                relations.append(CardRelation("INVOLVES_ENTITY", ent_id))
+                entity_sources[ent_id].append(rec.citation_id)
+                entity_cards.setdefault(ent_id, _make_entity_card(ent, rec.citation_id, now_iso))
+            card = BrainCard(
+                id=card_id, card_type=card_type, title=c_title[:96],
+                statement=str(chunk["statement"]),
+                cue=f"涉及{'、'.join(scenes)}场景，且{rec.locator or '命中对应规则'}",
+                response=c_text, steps=c_steps, conditions=conditions, exclusions=exclusions,
+                decisive_conditions=decisive, boundary_note=boundary,
+                tags=CardTags(
+                    category=category, stability="相对稳定", visibility=vis,
+                    question_types=detect_question_types(rec.kind, full_text),
+                    topics=topics, scenes=scenes, archetypes=detect_archetypes(full_text),
+                    risks=detect_risks(full_text),
+                ),
+                relations=relations, kb_citation_ids=[rec.citation_id, *rec.source_citation_ids],
+                quote=rec.text, status="confirmed" if rec.status == "reviewed" else "unconfirmed",
+                confidence=compute_confidence(source_level, confirmed=rec.status == "reviewed"),
+                updated_at=now_iso,
+            ).validate_and_normalize()
+            cards.append(card)
+            siblings.append(card)
+            if distiller is not None and card_type == "case_summary" and role == RAW_CHAT and vis == "public":
+                cases[rec.citation_id] = (rec, card)
+        chunk_groups.append(siblings)
+
+    wire_chunk_siblings(chunk_groups)
+    link_document_chunks(cards, kept_records)
 
     distilled = distiller(
         [rec for rec, _ in cases.values()], {cid: card.response for cid, (_, card) in cases.items()},

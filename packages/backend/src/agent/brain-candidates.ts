@@ -44,8 +44,9 @@ export function choosePrinciples(brain: BrainQuery, known: Record<string, string
   const localPrinciples = applicable.filter(card => card.id.startsWith('LOCAL-') && isPrinciple(card)
     && (brain.match_mode !== 'analogical' || !card.match_score || card.match_score.total >= 2.2 || (card.match_score.cosine ?? -1) >= 0.54))
   if (options?.preferCases && brain.match_mode === 'analogical' && !localPrinciples.length) {
-    const cases = applicable.filter(card => card.id.startsWith('CASE-') && card.card_type === 'case_summary'
-      && (isAnalogicalSeed(card) || isContextPrecedent(card)))
+    const cases = applicable.filter(card => (card.id.startsWith('CASE-') || card.id.startsWith('LOCAL-'))
+      && card.card_type === 'case_summary'
+      && (card.id.startsWith('LOCAL-') || isAnalogicalSeed(card) || isContextPrecedent(card)))
       .sort((a, b) => Number(a.title.includes('未报名成功')) - Number(b.title.includes('未报名成功')))
     if (cases.length) return cases.slice(0, 8)
   }
@@ -62,9 +63,9 @@ export function choosePrinciples(brain: BrainQuery, known: Record<string, string
     return (direct.length ? direct : principles).slice(0, 4)
   }
   return brain.match_mode === 'analogical'
-    ? applicable.filter(card => isPrecedent(card) && (isAnalogicalSeed(card) || isContextPrecedent(card)))
+    ? applicable.filter(card => isPrecedent(card) && (card.id.startsWith('LOCAL-') || isAnalogicalSeed(card) || isContextPrecedent(card)))
       .sort((a, b) => Number(a.title.includes('未报名成功')) - Number(b.title.includes('未报名成功'))).slice(0, 8)
-    : []
+    : applicable.filter(card => card.id.startsWith('LOCAL-') && card.card_type === 'case_summary').slice(0, 4)
 }
 
 export function transferredRisks(cards: BrainCard[], options?: { ignoreCaseTranscriptRisks?: boolean }) {
@@ -82,10 +83,12 @@ export function transferredRisks(cards: BrainCard[], options?: { ignoreCaseTrans
 
 export function analogicalActions(card: BrainCard, options?: AnalogicalActionOptions): string[] {
   if (isEvidenceMetadataTitle(card.title)) return []
-  if (card.card_type === 'case_summary') return rankCaseDraft([card], options).synthesisSteps
+  if (card.card_type === 'case_summary' && !card.id.startsWith('LOCAL-')) return rankCaseDraft([card], options).synthesisSteps
   const steps = card.steps?.filter(line => line.trim()) ?? []
   const text = card.response && card.response.length > card.statement.length ? card.response : card.statement
-  const source = isPrinciple(card) && card.statement.trim() ? [card.statement] : steps.length ? steps : text.split(/[\n。；;]/u)
+  const source = isPrinciple(card) && card.statement.trim() ? [card.statement]
+    : card.id.startsWith('LOCAL-') ? [card.statement, ...(card.response && card.response !== card.statement ? [card.response] : [])]
+    : steps.length ? steps : text.split(/[\n。；;]/u)
   const actions = source.flatMap(line => line.split(/\r?\n/u)).map(line => cleanEvidenceLine(line)).filter(Boolean)
     .map(line => redactAnalogicalSpecifics(line).slice(0, 320))
     .filter(line => line.replaceAll('（以核实为准）', '').trim().length > 2 && fitsTurnFocus(options?.focus, line))

@@ -9,6 +9,8 @@ import type {
   ConversationMode,
   ConversationSummary,
   ConversationTurn,
+  InterviewDirection,
+  InterviewStatus,
   RunAnswer,
   RunFeedback,
   RunSnapshot,
@@ -21,6 +23,7 @@ import type {
 } from '@leader/shared'
 import type { KnowledgeConditions } from '../knowledge-adapter/port.js'
 import { openWorkbenchDatabase } from './database.js'
+import { InterviewStore } from './interview-store.js'
 
 interface UserRow {
   id: string
@@ -88,6 +91,8 @@ export interface ConversationAgentState {
   title: string
   knownConditions: KnowledgeConditions
   clarifyRounds: number
+  interviewDirection?: InterviewDirection
+  interviewTopic?: string
   turns: Array<{ id: string; role: TurnRole; content: string; createdAt: string }>
 }
 
@@ -101,6 +106,7 @@ export type BeginMessageRunResult =
   | { kind: 'idempotent'; turnId: string; runId: string }
   | { kind: 'request_conflict' }
   | { kind: 'run_active' }
+  | { kind: 'archived' }
   | { kind: 'not_found' }
 
 export type BeginRetryRunResult =
@@ -298,18 +304,24 @@ export class WorkbenchStore {
   listConversations(userId: string): ConversationSummary[] {
     const rows = this.db
       .prepare(`
-        SELECT id, mode, title, updated_at
-        FROM conversations
-        WHERE user_id = ?
-        ORDER BY updated_at DESC
+        SELECT c.id, c.mode, c.title, c.updated_at, i.round_code, i.status AS interview_status
+        FROM conversations c
+        LEFT JOIN interview_sessions i ON i.conversation_id = c.id
+        WHERE c.user_id = ?
+        ORDER BY c.updated_at DESC
       `)
-      .all(userId) as Array<{ id: string; mode: ConversationMode; title: string; updated_at: string }>
+      .all(userId) as Array<{
+        id: string; mode: ConversationMode; title: string; updated_at: string
+        round_code: string | null; interview_status: InterviewStatus | null
+      }>
 
     return rows.map((row) => ({
       id: row.id,
       mode: row.mode,
       title: row.title,
       updatedAt: row.updated_at,
+      ...(row.round_code ? { roundCode: row.round_code } : {}),
+      ...(row.interview_status ? { interviewStatus: row.interview_status } : {}),
     }))
   }
 
@@ -401,12 +413,14 @@ export class WorkbenchStore {
       return mapped
     })
 
+    const interview = conv.mode === 'interview' ? new InterviewStore(this.db).getState(conv.id, userId) : null
     return {
       id: conv.id,
       mode: conv.mode,
       title: conv.title,
       updatedAt: conv.updated_at,
       turns,
+      ...(interview ? { interview } : {}),
     }
   }
 
@@ -425,6 +439,7 @@ export class WorkbenchStore {
       `)
       .all(conversationId) as Array<{ id: string; role: TurnRole; content: string; created_at: string }>
 
+    const interview = conv.mode === 'interview' ? new InterviewStore(this.db).getState(conv.id, userId) : null
     return {
       id: conv.id,
       userId: conv.user_id,
@@ -432,6 +447,8 @@ export class WorkbenchStore {
       title: conv.title,
       knownConditions: safeParseJson<KnowledgeConditions>(conv.known_conditions_json, {}),
       clarifyRounds: conv.clarify_rounds,
+      ...(interview?.direction ? { interviewDirection: interview.direction } : {}),
+      ...(interview?.topic ? { interviewTopic: interview.topic } : {}),
       turns: turnRows.map((row) => ({
         id: row.id,
         role: row.role,
@@ -439,6 +456,61 @@ export class WorkbenchStore {
         createdAt: row.created_at,
       })),
     }
+  }
+
+  deleteConversationForUser(
+    conversationId: string,
+    userId: string,
+  ): { kind: 'deleted' } | { kind: 'not_found' } | { kind: 'run_active' } {
+    return this.runInImmediateTx(() => {
+      const conv = this.db
+        .prepare('SELECT id FROM conversations WHERE id = ? AND user_id = ?')
+        .get(conversationId, userId) as { id: string } | undefined
+      if (!conv) return { kind: 'not_found' }
+
+      const active = this.db
+        .prepare("SELECT id FROM runs WHERE conversation_id = ? AND status = 'running' LIMIT 1")
+        .get(conversationId) as { id: string } | undefined
+      if (active) return { kind: 'run_active' }
+
+      const hasReviewTable = this.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_resolutions'")
+        .get()
+      if (hasReviewTable) {
+        this.db
+          .prepare('DELETE FROM review_resolutions WHERE answer_id IN (SELECT answer_id FROM runs WHERE conversation_id = ? AND answer_id IS NOT NULL)')
+          .run(conversationId)
+      }
+
+      const info = this.db
+        .prepare('DELETE FROM conversations WHERE id = ? AND user_id = ?')
+        .run(conversationId, userId)
+      return info.changes > 0 ? { kind: 'deleted' } : { kind: 'not_found' }
+    })
+  }
+
+  deleteUserAccount(userId: string): { kind: 'deleted'; removedResolutions: number } | { kind: 'not_found' } | { kind: 'run_active' } {
+    return this.runInImmediateTx(() => {
+      if (!this.findUserById(userId)) return { kind: 'not_found' }
+      const active = this.db
+        .prepare("SELECT r.id FROM runs r JOIN conversations c ON r.conversation_id = c.id WHERE c.user_id = ? AND r.status = 'running' LIMIT 1")
+        .get(userId) as { id: string } | undefined
+      if (active) return { kind: 'run_active' }
+
+      let removedResolutions = 0
+      const hasReviewTable = this.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_resolutions'")
+        .get()
+      if (hasReviewTable) {
+        const resInfo = this.db
+          .prepare('DELETE FROM review_resolutions WHERE answer_id IN (SELECT r.answer_id FROM runs r JOIN conversations c ON r.conversation_id = c.id WHERE c.user_id = ? AND r.answer_id IS NOT NULL)')
+          .run(userId)
+        removedResolutions = Number(resInfo.changes)
+      }
+
+      const info = this.db.prepare('DELETE FROM users WHERE id = ?').run(userId)
+      return info.changes > 0 ? { kind: 'deleted', removedResolutions } : { kind: 'not_found' }
+    })
   }
 
   updateConversationMemory(
@@ -462,11 +534,19 @@ export class WorkbenchStore {
   }): BeginMessageRunResult {
     return this.runInImmediateTx(() => {
       const conv = this.db
-        .prepare('SELECT id, user_id, title FROM conversations WHERE id = ? AND user_id = ?')
-        .get(input.conversationId, input.userId) as { id: string; user_id: string; title: string } | undefined
+        .prepare('SELECT id, user_id, mode, title FROM conversations WHERE id = ? AND user_id = ?')
+        .get(input.conversationId, input.userId) as { id: string; user_id: string; mode: ConversationMode; title: string } | undefined
 
       if (!conv) {
         return { kind: 'not_found' }
+      }
+      if (conv.mode === 'interview') {
+        const session = this.db
+          .prepare('SELECT status FROM interview_sessions WHERE conversation_id = ?')
+          .get(input.conversationId) as { status: string } | undefined
+        if (session?.status === 'archived') {
+          return { kind: 'archived' }
+        }
       }
 
       const existingTurn = this.db
@@ -504,19 +584,21 @@ export class WorkbenchStore {
       const runId = `run_${randomUUID()}`
       const modelId = input.modelId ?? null
 
+      const userRole: TurnRole = conv.mode === 'interview' ? 'leader' : 'asker'
+      const assistantRole: TurnRole = conv.mode === 'interview' ? 'interviewer' : 'twin'
       this.db
         .prepare(`
           INSERT INTO turns (id, conversation_id, turn_order, request_id, role, content, model_id, created_at)
-          VALUES (?, ?, ?, ?, 'asker', ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `)
-        .run(userTurnId, input.conversationId, nextOrder, input.requestId, input.content, modelId, now)
+        .run(userTurnId, input.conversationId, nextOrder, input.requestId, userRole, input.content, modelId, now)
 
       this.db
         .prepare(`
           INSERT INTO turns (id, conversation_id, turn_order, request_id, role, content, model_id, created_at)
-          VALUES (?, ?, ?, NULL, 'twin', '', ?, ?)
+          VALUES (?, ?, ?, NULL, ?, '', ?, ?)
         `)
-        .run(assistantTurnId, input.conversationId, nextOrder + 1, modelId, now)
+        .run(assistantTurnId, input.conversationId, nextOrder + 1, assistantRole, modelId, now)
 
       this.db
         .prepare(`

@@ -77,7 +77,41 @@ export function createAdminRoutes({
       return sendOps(res, 200, { users: ops.users().filter(user => (!role || user.role === role)
         && (!status || user.status === status) && `${user.username} ${user.displayName}`.toLowerCase().includes(q)) })
     }
+    if (method === 'POST' && path === '/api/admin/users') {
+      const body = await readOpsJson(req)
+      const username = typeof body.username === 'string' ? body.username.trim() : ''
+      const password = typeof body.password === 'string' ? body.password : ''
+      const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : ''
+      const role = body.role
+      if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) return invalid('用户名须为 3-32 位字母、数字或 ._- 字符。')
+      if (password.length < 6 || password.length > 128) return invalid('密码长度须为 6-128 位字符。')
+      if (displayName.length < 1 || displayName.length > 40) return invalid('姓名长度须为 1-40 个字符。')
+      if (role !== 'employee' && role !== 'leader' && role !== 'admin') return invalid('角色不合法。')
+      const created = store.createUser({
+        username, passwordHash: hashPassword(password), displayName, role, status: 'active',
+      })
+      if (!created.created) return conflict('该用户名已被占用，请更换后重试。')
+      return sendOps(res, 201, { user: created.user })
+    }
     const user = path.match(/^\/api\/admin\/users\/([^/]+)(\/reset-password)?$/)
+    if (user && method === 'DELETE' && !user[2]) {
+      const id = segment(user[1]!)
+      if (id === actor.id) return invalid('不能删除当前登录的账号。')
+      const target = store.findUserById(id)
+      if (!target) return missing('账号不存在。')
+      if (target.user.role === 'admin' && target.user.status === 'active') {
+        const admins = ops.users().filter(item => item.role === 'admin' && item.status === 'active')
+        if (admins.length <= 1) return invalid('系统至少需要保留一个启用的管理员账号。')
+      }
+      const references = ops.userReferences(id)
+      if (references.materials > 0 || references.reviews > 0 || references.whispers > 0) {
+        return conflict(`该账号已投递 ${references.materials} 份素材、处理过 ${references.reviews} 条复盘与 ${references.whispers} 条轻问状态，删除会破坏留痕，请改为禁用该账号。`)
+      }
+      const removed = store.deleteUserAccount(id)
+      if (removed.kind === 'run_active') return conflict('该账号存在正在生成的对话任务，请稍后再试。')
+      if (removed.kind === 'not_found') return missing('账号不存在。')
+      return sendOps(res, 200, { ok: true, removedResolutions: removed.removedResolutions })
+    }
     if (user && ((method === 'PATCH' && !user[2]) || (method === 'POST' && user[2]))) {
       const id = segment(user[1]!)
       const body = await readOpsJson(req)

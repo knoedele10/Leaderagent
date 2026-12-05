@@ -23,7 +23,7 @@ Leaderagent/
     ├── shared/                       # @leader/shared：前后端共享 TypeScript 契约（认证/对话/深聊/复盘）
     ├── knowledge/                    # @leader/knowledge：👤 知识库负责人独占（资料检索、引用和共享经验）
     ├── backend/                      # @leader/backend：👤 后端负责人独占（服务骨架 + knowledge-adapter 防腐层）
-    └── frontend/                     # @leader/frontend：👤 前端负责人独占（API 客户端与各页面模块骨架）
+    └── frontend/                     # @leader/frontend：👤 前端负责人独占（React 19 + Vite 8：六大页面、三角色视图、SSE 流式渲染、深浅主题与 UI 四态）
 ```
 
 ### 协作边界与防腐机制
@@ -32,13 +32,13 @@ Leaderagent/
 | --- | --- | --- |
 | **知识库负责人** | `packages/knowledge/` | 独立维护 `.data/knowledge.sqlite`；对外仅通过 `src/index.ts` 导出；接口暂不定死，可随时从 FTS5 切片演进为卡片 + 标签 + 图谱 + 条件闸门 |
 | **后端负责人** | `packages/backend/`、`packages/shared/` | 负责登录注册（`employee` / `leader` / `admin`）、对话与深聊 SSE 流、复盘持久化；通过 `knowledge-adapter/port.ts` 接入演示适配器或真实知识库，正式试用用 `/api/ready` 核对固定引用 |
-| **前端负责人** | `packages/frontend/` | 仅消费 `@leader/shared` 契约与后端 `/api/*` 接口，严禁直接耦合知识库底层表结构 |
+| **前端负责人** | `packages/frontend/` | 仅消费 `@leader/shared` 契约与后端 `/api/*` 接口，严禁直接耦合知识库底层表结构；技术栈为 React 19 + Vite 8 |
 
 ---
 
 ## 环境要求与快速开始
 
-需要 **Node.js 24.x**（利用原生 `node:sqlite`、`Intl.Segmenter` 与 `node:test` 运行时，核心包零多余三方运行时依赖）。
+需要 **Node.js 24.x**（利用原生 `node:sqlite`、`Intl.Segmenter` 与 `node:test` 运行时，后端与知识库核心包零多余三方运行时依赖；前端为 React 19 + Vite 8）。
 
 ### 1. 安装依赖与初始化空知识库
 
@@ -60,6 +60,13 @@ npm test          # 运行 @leader/knowledge 与 @leader/backend 的自动化测
 ```powershell
 # 启动后端引导服务（默认监听 http://127.0.0.1:3001，健康检查 GET /api/health）
 npm run dev -w @leader/backend
+
+# 构建前端（Vite → packages/frontend/dist）并与后端同源托管
+npm run build -w @leader/frontend
+npm run start -w @leader/frontend
+
+# 前端热更新开发模式（3012 端口，/api 代理到 127.0.0.1:3001）
+npm run dev -w @leader/frontend
 
 # 暂存 Markdown 资料。正式发布与回滚命令见运行手册
 npm run knowledge:import -- ./path/to/doc.md
@@ -108,4 +115,5 @@ scripts\install-bge-m3.bat
 | [实施进度](docs/PROGRESS.md) | 项目成员 | 知识库交付与联调事项 |
 | [API_CONTRACT.md](docs/API_CONTRACT.md) | 前端、后端 | 登录鉴权、三角色权限、SSE 事件流、深聊与复盘后台完整接口契约 |
 | [前端页面与功能实现清单.md](docs/前端页面与功能实现清单.md) | 前端、产品 | 三角色菜单权限矩阵、对话主工作台、领导深聊确认单、复盘中心与四态规范 |
+| [前端实现说明-见微Trace.md](docs/前端实现说明-见微Trace.md) | 前端、联调 | 「见微 Trace」设计语言令牌、页面骨架、接口消费清单与深聊页的服务端边界 |
 | [知识库架构设计参考.md](docs/知识库架构设计参考.md) | 知识库、后端 | 三层写入、候选晋升、14 类卡片、7 维标签、图谱扩展与 9 步条件闸门参考 |

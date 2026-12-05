@@ -1,4 +1,7 @@
-import type { AnswerConfidence, RiskFlag } from '@leader/shared'
+import type {
+  AnswerConfidence, InterviewCardTarget, InterviewConflictItem, InterviewConflictResolution,
+  InterviewDirection, RiskFlag, TakeawayDisposition,
+} from '@leader/shared'
 
 export type BrainRole = 'employee' | 'leader'
 export type BrainFailure = 'disabled' | 'busy' | 'timeout' | 'aborted' | 'unavailable' | 'invalid_reply' | 'rejected'
@@ -28,7 +31,13 @@ export interface BrainCard {
   conditions?: Record<string, unknown>
   decisive_conditions?: string[]
   case_context_conditions?: Array<'campus' | 'format'>
-  tags: { visibility: 'public' | 'private'; risks?: RiskFlag[] }
+  tags: {
+    visibility: 'public' | 'private'
+    category?: string
+    topics?: string[]
+    scenes?: string[]
+    risks?: RiskFlag[]
+  }
 }
 export interface BrainQuery {
   match_mode: 'direct' | 'analogical' | 'none'
@@ -37,6 +46,7 @@ export interface BrainQuery {
   matched_cards: BrainCard[]
   matched_skills: BrainCard[]
   private_cards: BrainCard[]
+  style_guidance?: string[]
   kb_citation_ids: string[]
   missing_conditions?: string[]
   detected_risks: RiskFlag[]
@@ -66,6 +76,27 @@ export interface BrainReceipt {
   ingest: BrainPublish | null
   decision: { card_id: string; decision: BrainWhisperDecision; leader_id: string; note: string } | null
 }
+export interface BrainInterviewItemInput {
+  id: string
+  title?: string
+  leaderQuote: string
+  cue: string
+  response: string
+  conditionsNote?: string
+  exceptionsNote?: string
+  conditions?: Record<string, string>
+  disposition: TakeawayDisposition
+  targetType?: InterviewCardTarget
+  visibility?: 'public' | 'private'
+  conflictResolution?: InterviewConflictResolution
+  conflictTargetId?: string
+}
+export interface BrainInterviewPublishResult {
+  cardIds: string[]
+  supersededIds: string[]
+  counts: { principle: number; case: number; style: number; entity: number; discarded: number }
+  duplicate: boolean
+}
 export interface BrainArtifacts { version: string; prompt: string; skills: string[] }
 export interface BrainBridge {
   enabled: boolean
@@ -77,6 +108,12 @@ export interface BrainBridge {
   receipt(input: { requestId?: string; whisperId?: string }): Promise<BrainReply<BrainReceipt>>
   ingest(input: { kind: BrainMaterialKind; text: string; sourceId: string; leaderId?: string; requestId?: string }):
     Promise<BrainReply<BrainPublish>>
+  checkInterviewConflicts?(input: { items: BrainInterviewItemInput[]; signal?: AbortSignal }):
+    Promise<BrainReply<Record<string, InterviewConflictItem[]>>>
+  publishInterview?(input: {
+    requestId: string; conversationId: string; roundCode: string; leaderId: string
+    direction?: InterviewDirection; items: BrainInterviewItemInput[]; mode?: 'rule' | 'auto'
+  }): Promise<BrainReply<BrainInterviewPublishResult>>
   listWhispers(): Promise<BrainReply<BrainWhisper[]>>
   resolveWhisper(input: { whisperId: string; decision: BrainWhisperDecision; leaderId: string; note: string }):
     Promise<BrainReply<{ cardId: string }>>
@@ -109,6 +146,9 @@ function isMatchScore(value: unknown): value is BrainMatchScore {
 function isCard(value: unknown): value is BrainCard {
   return isRecord(value) && ['id', 'card_type', 'title', 'statement'].every(key => typeof value[key] === 'string')
     && isRecord(value.tags) && (value.tags.visibility === 'public' || value.tags.visibility === 'private')
+    && (value.tags.category === undefined || typeof value.tags.category === 'string')
+    && (value.tags.topics === undefined || isStringArray(value.tags.topics))
+    && (value.tags.scenes === undefined || isStringArray(value.tags.scenes))
     && (value.tags.risks === undefined || Array.isArray(value.tags.risks) && value.tags.risks.every(validRisk))
     && (value.steps === undefined || isStringArray(value.steps))
     && (value.case_distilled === undefined || typeof value.case_distilled === 'boolean')
@@ -127,6 +167,7 @@ export function isBrainQuery(value: unknown): value is BrainQuery {
   return (v.match_mode === 'direct' || v.match_mode === 'analogical' || v.match_mode === 'none')
     && (v.recommended_confidence === 'low' || v.recommended_confidence === 'medium' || v.recommended_confidence === 'high')
     && [v.matched_cards, v.matched_skills, v.private_cards].every(list => Array.isArray(list) && list.every(isCard))
+    && (v.style_guidance === undefined || isStringArray(v.style_guidance))
     && (v.direct_seed_ids === undefined || isStringArray(v.direct_seed_ids))
     && isStringArray(v.kb_citation_ids) && (v.missing_conditions === undefined || isStringArray(v.missing_conditions))
     && Array.isArray(v.detected_risks) && v.detected_risks.every(validRisk)

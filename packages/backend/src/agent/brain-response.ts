@@ -4,7 +4,7 @@ import type { AskPipelineInput } from './ask-pipeline.js'
 import { emitChunkedText } from './ask-draft.js'
 import { quantitativeClaims } from './brain-claims.js'
 import { passesReplyGate, replyLimit, sentenceEnd, sentenceLimit } from './brain-reply-gates.js'
-import { cloudBusinessReply, traceComposition, type BrainReplyBasis, type ModelFallbackReason } from './cloud-presentation.js'
+import { cloudBusinessReply, traceComposition, type BrainReplyBasis, type ModelFallbackReason, type TraceCompositionExtra } from './cloud-presentation.js'
 import { LOCAL_FALLBACK_MODEL_ID } from './model-gateway.js'
 import { isOffTopicReply, type TurnFocus } from './turn-intents.js'
 
@@ -17,9 +17,9 @@ function lockedText(answer: RunAnswer, style?: AskPipelineInput['answerStyle']) 
 
 export async function composeBrainAnswer(run: AskPipelineInput, brain: BrainQuery, answer: RunAnswer,
   query: string, basis: BrainReplyBasis, options: {
-    hasCase: boolean; caseSynthesis?: string[]; clarificationFallback?: ModelFallbackReason; focus?: TurnFocus
+    hasCase: boolean; caseSynthesis?: string[]; clarificationFallback?: ModelFallbackReason; focus?: TurnFocus; traceExtra?: TraceCompositionExtra
   }): Promise<string> {
-  const { hasCase, caseSynthesis, clarificationFallback, focus } = options
+  const { hasCase, caseSynthesis, clarificationFallback, focus, traceExtra } = options
   let emitted = ''
   const safeToPolish = answer.kind === 'answered' && answer.confidence !== 'low'
     && !answer.pendingLeaderConfirm && !answer.clarifications?.length
@@ -28,7 +28,7 @@ export async function composeBrainAnswer(run: AskPipelineInput, brain: BrainQuer
   const useLocalModel = safeToPolish && loopback && basis === 'analogy' && !hasCase && !answer.citations.length
   if (safeToPolish && !useLocalModel && (!hasCase || caseSynthesis)) {
     const reply = await cloudBusinessReply(run, basis, answer, !caseSynthesis, focus, caseSynthesis)
-    await traceComposition(run, reply.reason, caseSynthesis ? reply.value ? 'applied' : reply.reason ? 'fallback' : 'unavailable' : undefined)
+    await traceComposition(run, reply.reason, caseSynthesis ? reply.value ? 'applied' : reply.reason ? 'fallback' : 'unavailable' : undefined, traceExtra)
     if (reply.value) {
       Object.assign(answer, reply.value)
       const rendered = lockedText(answer, run.answerStyle)
@@ -36,7 +36,7 @@ export async function composeBrainAnswer(run: AskPipelineInput, brain: BrainQuer
       return rendered
     }
   } else await traceComposition(run, clarificationFallback,
-    safeToPolish && hasCase ? 'unavailable' : undefined)
+    safeToPolish && hasCase ? 'unavailable' : undefined, traceExtra)
   if (answer.kind === 'answered' && hasCase && !answer.steps.length) {
     answer.kind = 'needs_verification'
     answer.confidence = 'low'

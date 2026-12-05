@@ -1,6 +1,10 @@
-import type { ConversationDetail, ConversationMode, CreateConversationRequest, SendMessageRequest, SubmitFeedbackRequest } from '@leader/shared'
-import { LOCAL_FALLBACK_MODEL_ID } from '../agent/index.js'
+import {
+  INTERVIEW_DIRECTIONS, type ConversationDetail, type ConversationMode, type CreateConversationRequest,
+  type InterviewDirection, type SendMessageRequest, type SubmitFeedbackRequest,
+} from '@leader/shared'
+import { buildInterviewOpening, interviewDirectionLabel, LOCAL_FALLBACK_MODEL_ID } from '../agent/index.js'
 import { hasRole } from '../auth/index.js'
+import { InterviewStore } from '../store/interview-store.js'
 import { replayExistingMessage } from '../store/message-request.js'
 import { decodeSegment, projectConversationForViewer, readJsonBody, sendApiError, sendJson } from './http-base.js'
 import type { RouteContext } from './route-context.js'
@@ -37,15 +41,23 @@ export async function conversationRoutes(context: RouteContext) {
         sendApiError(res, 403, 'FORBIDDEN', '仅领导角色可发起深聊采集会话。')
         return
       }
-      sendApiError(res, 400, 'INVALID_INPUT', '领导深聊（interview）接口将在第二批开放，当前请使用 ask 问答模式。')
-      return
+      if (body.direction !== undefined && (!INTERVIEW_DIRECTIONS.includes(body.direction))) {
+        sendApiError(res, 400, 'INVALID_INPUT', '深聊采集方向无效。')
+        return
+      }
+      if (body.topic !== undefined && (typeof body.topic !== 'string' || body.topic.trim().length > 120)) {
+        sendApiError(res, 400, 'INVALID_INPUT', '深聊主题不得超过 120 个字符。')
+        return
+      }
     }
+    const direction: InterviewDirection | undefined = mode === 'interview' ? body.direction : undefined
+    const topic = typeof body.topic === 'string' ? body.topic.trim() : ''
 
     const created = store.createOrGetConversation({
       id,
       userId: user.id,
       mode,
-      ...(typeof body.topic === 'string' && body.topic.trim() ? { title: body.topic.trim() } : {}),
+      ...(topic ? { title: topic } : {}),
     })
     if (created.kind === 'conflict') {
       if (created.code === 'FORBIDDEN_OWNER') {
@@ -56,7 +68,21 @@ export async function conversationRoutes(context: RouteContext) {
       return
     }
 
-    const detail: ConversationDetail = projectConversationForViewer(created.detail, user.role)
+    let rawDetail = created.detail
+    if (mode === 'interview') {
+      const iStore = context.interviewStore ?? new InterviewStore(store.db)
+      iStore.ensureSession({
+        conversationId: id,
+        userId: user.id,
+        ...(direction ? { direction } : {}),
+        topic,
+        openingText: buildInterviewOpening(direction, topic),
+        displayTitle: topic || `${interviewDirectionLabel(direction)}深聊`,
+      })
+      rawDetail = store.getConversationForUser(id, user.id) ?? rawDetail
+    }
+
+    const detail: ConversationDetail = projectConversationForViewer(rawDetail, user.role)
     sendJson(res, created.kind === 'created' ? 201 : 200, detail)
     return
   }
@@ -72,6 +98,23 @@ export async function conversationRoutes(context: RouteContext) {
       return
     }
     sendJson(res, 200, projectConversationForViewer(detail, user.role))
+    return
+  }
+
+  if (method === 'DELETE' && convMatch?.[1]) {
+    const user = requireAuthenticatedUser(req, res)
+    if (!user) return
+    const conversationId = decodeSegment(convMatch[1])
+    const deleted = store.deleteConversationForUser(conversationId, user.id)
+    if (deleted.kind === 'not_found') {
+      sendApiError(res, 404, 'NOT_FOUND', '会话不存在或无权访问。')
+      return
+    }
+    if (deleted.kind === 'run_active') {
+      sendApiError(res, 409, 'RUN_ACTIVE', '该会话正在生成答复，请等待完成后再删除。')
+      return
+    }
+    sendJson(res, 200, { ok: true, id: conversationId })
     return
   }
 
@@ -104,8 +147,8 @@ export async function conversationRoutes(context: RouteContext) {
       sendApiError(res, 404, 'NOT_FOUND', '会话不存在或无权访问。')
       return
     }
-    if (conv.mode !== 'ask') {
-      sendApiError(res, 400, 'INVALID_INPUT', '当前批次回合仅支持 ask 对话模式。')
+    if (conv.mode === 'interview' && !hasRole(user, ['leader'])) {
+      sendApiError(res, 403, 'FORBIDDEN', '仅领导角色可在深聊会话中发送消息。')
       return
     }
 
@@ -137,6 +180,10 @@ export async function conversationRoutes(context: RouteContext) {
     }
     if (begun.kind === 'run_active') {
       sendApiError(res, 409, 'RUN_ACTIVE', '当前会话仍有分身回答正在生成，请稍候。')
+      return
+    }
+    if (begun.kind === 'archived') {
+      sendApiError(res, 409, 'REQUEST_CONFLICT', '本轮深聊已归档为只读，请发起新一轮深聊。')
       return
     }
 

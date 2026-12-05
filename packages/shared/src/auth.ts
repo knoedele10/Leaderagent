@@ -41,6 +41,13 @@ export interface AdminResetPasswordRequest {
   newPassword: string
 }
 
+export interface CreateUserRequest {
+  username: string
+  password: string
+  displayName: string
+  role: UserRole
+}
+
 export type ErrorCode =
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'

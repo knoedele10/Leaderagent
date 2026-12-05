@@ -1,5 +1,5 @@
 import type { ApiError } from './auth.js'
-import type { InterviewDirection, InterviewState } from './interview.js'
+import type { InterviewDirection, InterviewState, InterviewStatus } from './interview.js'
 
 export type ConversationMode = 'ask' | 'interview'
 export type AnswerConfidence = 'high' | 'medium' | 'low'
@@ -13,11 +13,25 @@ export type CitationVisibility = 'public' | 'private'
 
 export type TracePhase = 'understanding' | 'retrieving' | 'gating' | 'composing'
 
+export interface AnswerReferenceItem {
+  id?: string
+  kind: 'policy' | 'fact' | 'case' | 'judgment' | 'framework' | 'style'
+  title: string
+  tags: string[]
+  summary: string
+  points: string[]
+  boundary?: string
+  citationId?: string
+  source?: 'brain' | 'knowledge' | 'interview'
+  score?: number
+}
+
 export interface KnowledgeDecisionTrace {
   mode?: 'mock' | 'service'
   scenario?: string
   task?: string
   purpose?: 'policy' | 'fact' | 'case' | 'mixed'
+  matchMode?: 'direct' | 'analogical' | 'none'
   conditionKeys?: string[]
   candidateCount: number
   documentCount?: number
@@ -28,6 +42,8 @@ export interface KnowledgeDecisionTrace {
   retrievalMs?: number
   caseSynthesis?: 'applied' | 'unapproved' | 'unavailable' | 'fallback'
   citations?: Array<{ citationId: string; version?: string }>
+  references?: AnswerReferenceItem[]
+  styleGuidance?: string[]
 }
 
 export interface RunTraceStep {
@@ -139,6 +155,8 @@ export interface ConversationSummary {
   mode: ConversationMode
   title: string
   updatedAt: string
+  roundCode?: string
+  interviewStatus?: InterviewStatus
 }
 
 export interface ConversationDetail extends ConversationSummary {

@@ -185,6 +185,7 @@ test('Legacy streams the exact formal excerpt without routing the answer through
 
 test('personal style affects presentation while trace and evidence use the same decision', async () => {
   const traces: KnowledgeDecisionTrace[] = []
+  const composed: KnowledgeDecisionTrace[] = []
   const agent = createAgentRuntime({
     knowledge: {
       retrieve: async () => ({
@@ -200,7 +201,11 @@ test('personal style affects presentation while trace and evidence use the same 
     mode: 'ask',
     prompt: '教具借还登记',
     answerStyle,
-    onTrace: (_phase, event) => { if (event) traces.push(event) },
+    onTrace: (phase, event) => {
+      if (!event) return
+      if (phase === 'composing') composed.push(event)
+      else traces.push(event)
+    },
     onDelta: () => {},
   })
   const brief = await ask('brief')
@@ -210,6 +215,8 @@ test('personal style affects presentation while trace and evidence use the same 
   assert.deepEqual(brief.answer.citations, steps.answer.citations)
   assert.doesNotMatch(brief.finalText, /^1\./m)
   assert.match(steps.finalText, /^1\./m)
+  assert.equal(composed.length, 2)
+  assert.deepEqual(composed[0]?.references, composed[1]?.references)
   assert.deepEqual(traces.map(event => ({
     scenario: event.scenario, candidateCount: event.candidateCount, citations: event.citations,
   })), [

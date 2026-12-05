@@ -68,6 +68,12 @@ export class OpsStore {
     return this.db.prepare('SELECT id, username, display_name AS displayName, role, status, created_at AS createdAt FROM users ORDER BY username')
       .all() as unknown as AuthUser[]
   }
+  userReferences(userId: string): { materials: number; reviews: number; whispers: number } {
+    const materials = this.db.prepare('SELECT COUNT(*) AS n FROM materials WHERE uploaded_by = ?').get(userId) as { n: number } | undefined
+    const reviews = this.db.prepare('SELECT COUNT(*) AS n FROM review_resolutions WHERE resolved_by = ?').get(userId) as { n: number } | undefined
+    const whispers = this.db.prepare('SELECT COUNT(*) AS n FROM whisper_states WHERE updated_by = ?').get(userId) as { n: number } | undefined
+    return { materials: materials?.n ?? 0, reviews: reviews?.n ?? 0, whispers: whispers?.n ?? 0 }
+  }
   material(id: string): StoredMaterial | undefined {
     return this.db.prepare(`SELECT ${materialColumns} FROM materials WHERE id=?`).get(id) as unknown as StoredMaterial
   }

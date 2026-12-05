@@ -45,14 +45,15 @@ export function createEvidenceResolver(run: AskPipelineInput, matches: CitationI
 }
 
 export function analogicalDraft(cards: BrainCard[], options?: AnalogicalActionOptions) {
-  if (cards.length && cards.every(c => c.card_type === 'case_summary')) {
+  if (cards.length && cards.every(c => c.card_type === 'case_summary' && !c.id.startsWith('LOCAL-'))) {
     const ranked = rankCaseDraft(cards, options)
     return { ...ranked, sourceIds: ranked.used.flatMap(card => card.kb_citation_ids ?? []) }
   }
   const used: BrainCard[] = []
   const steps: string[] = []
   for (const card of cards) {
-    const actions = card.card_type === 'case_summary' ? rankCaseDraft([card], options).steps : analogicalActions(card, options)
+    const actions = card.card_type === 'case_summary' && !card.id.startsWith('LOCAL-')
+      ? rankCaseDraft([card], options).steps : analogicalActions(card, options)
     const fresh = actions.filter(step => !steps.some(prior => isNearDuplicate(prior, step)))
       .slice(0, 3 - steps.length)
     if (fresh.length) { steps.push(...fresh); used.push(card) }

@@ -9,19 +9,9 @@ export type RealtimeQueryKind = 'schedule_slots' | 'payment_order' | 'refund_sta
 export type SocialIntent = 'greeting' | 'encouragement' | 'morning' | 'afternoon' | 'evening' | 'presence' | 'thanks' | 'acknowledgment' | 'identity'
 
 export interface UnderstandResult {
-  intent: TurnIntent
-  purpose: KnowledgePurpose
-  requiresOfficialPolicy: boolean
-  scenario?: string
-  task?: string
-  focus?: TurnFocus
-  realtimeKind?: RealtimeQueryKind
-  socialIntent?: SocialIntent
-  topicReset: boolean
-  isUnderspecified: boolean
-  isContextlessOpening?: boolean
-  conditions: KnowledgeConditions
-  riskFlags: RiskFlag[]
+  intent: TurnIntent; purpose: KnowledgePurpose; requiresOfficialPolicy: boolean; scenario?: string; task?: string
+  focus?: TurnFocus; realtimeKind?: RealtimeQueryKind; socialIntent?: SocialIntent; topicReset: boolean
+  isUnderspecified: boolean; isContextlessOpening?: boolean; conditions: KnowledgeConditions; riskFlags: RiskFlag[]
 }
 
 const KNOWN_CAMPUS_PATTERNS: Array<{ pattern: RegExp; canonical: string }> = [
@@ -164,7 +154,9 @@ function followsPriorTask(prompt: string, previous: KnowledgeConditions | undefi
   if (selectedCampus(prompt, previous.offeredCampuses) || /^(?:走(?:线上|线下)形式|所在校区是[：:])/u.test(prompt)) return true
   const previousScenario = previous.scenario ?? detectScenario(previous.pendingQuestion ?? previous.activeQuestion ?? '')
   const explicitScenario = detectScenario(prompt)
-  if (previousScenario && explicitScenario && previousScenario !== explicitScenario) return false
+  if (previousScenario && explicitScenario && previousScenario !== explicitScenario) {
+    if (!(previous.pendingQuestion && prompt.length <= 28 && !/[？?]$/u.test(prompt))) return false
+  }
 
   if (/^(?:那(?:么|如果|现在|改成|换成|这笔|线上|线下|已经|还没|能退|金额|材料|(?:他|她|孩子|对方|学员)(?:已经|还没|尚未|现在|也是|到账|付|退|签到|还剩))|如果|要是|还是|就是|补充|同一个|这笔|该学员|这个学员|这位学员|这次(?:是|在|走)|为什么|(?:退款单|订单|场次)(?:号|编号))/.test(prompt)) {
     return true
@@ -257,13 +249,9 @@ export function analyzeTurnContext(context: ReturnType<typeof resolveTurnContext
   const courseType = explicitValue(prompt, /(?:课程类型|课程类别|班型)[：:]\s*([^，。？?,\s]{1,24})/) ?? previous?.courseType
   const learnerGroup = explicitValue(prompt, /(?:学员类型|学员范围|学员类别)[：:]\s*([^，。？?,\s]{1,24})/) ?? previous?.learnerGroup
   const conditions: KnowledgeConditions = {
-    ...(scenario ? { scenario } : {}),
-    ...(task ? { task } : {}),
-    ...(campus ? { campus } : {}),
-    ...(format ? { format } : {}),
-    ...(refundStage ? { refundStage } : {}),
-    ...(courseType ? { courseType } : {}),
-    ...(learnerGroup ? { learnerGroup } : {}),
+    ...(scenario ? { scenario } : {}), ...(task ? { task } : {}), ...(campus ? { campus } : {}),
+    ...(format ? { format } : {}), ...(refundStage ? { refundStage } : {}),
+    ...(courseType ? { courseType } : {}), ...(learnerGroup ? { learnerGroup } : {}),
   }
   const socialIntent = detectSocialIntent(prompt)
   const topicReset = context.explicitReset || (context.hadActiveQuestion && !continuing && !socialIntent)

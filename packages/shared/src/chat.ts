@@ -26,6 +26,7 @@ export interface KnowledgeDecisionTrace {
   conflict?: boolean
   exclusions?: Readonly<Record<string, number>>
   retrievalMs?: number
+  caseSynthesis?: 'applied' | 'unapproved' | 'unavailable' | 'fallback'
   citations?: Array<{ citationId: string; version?: string }>
 }
 

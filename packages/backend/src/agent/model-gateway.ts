@@ -16,6 +16,11 @@ function supportsImageModel(modelId: string): boolean {
   return /vl|vision|llava|minicpm-v/i.test(modelId)
 }
 
+function requiresLoopback(params: object): boolean {
+  // Prompt builders mark private leader hints and local Brain artifacts. A settings change must not send them to cloud.
+  return 'localOnly' in params && Boolean(params.localOnly)
+}
+
 export function createModelGateway(
   overridesOrResolver?: Partial<ModelGatewayConfig> | (() => ModelGatewayConfig),
   transport: ModelTransport = sendModel,
@@ -30,6 +35,13 @@ export function createModelGateway(
     return { config, localEndpoint, remoteConfigured }
   }
 
+  // Apply the same administrator authorization to every cloud inference route.
+  const inferenceBaseUrl = (params: object, { config, localEndpoint, remoteConfigured }: ReturnType<typeof state>) => {
+    if (!remoteConfigured) return undefined
+    if (localEndpoint || (!requiresLoopback(params) && canUseSavedCloudChat(config))) return config.baseUrl
+    return undefined
+  }
+
   const buildHeaders = (config: ModelGatewayConfig): Record<string, string> => {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -41,8 +53,8 @@ export function createModelGateway(
   }
 
   const resolveRequestModel = (config: ModelGatewayConfig, requestedModelId?: string): string => {
-    if (isLocalEndpointUrl(config.baseUrl) && requestedModelId && requestedModelId !== LOCAL_FALLBACK_MODEL_ID) return requestedModelId
-    // A cloud catalog exposes only the currently configured model, even after a concurrent settings change.
+    if (!config.savedByAdmin && isLocalEndpointUrl(config.baseUrl) && requestedModelId) return requestedModelId
+    // Admin-saved settings select one model for the current inference request.
     return config.modelId
   }
 
@@ -87,17 +99,20 @@ export function createModelGateway(
   }
 
   async function requestJson<T>(params: JsonCompletionParams, target: ReturnType<typeof state>): Promise<T | null> {
-    const { config, localEndpoint, remoteConfigured } = target
-    if (!remoteConfigured || !config.baseUrl || (params.localOnly && !localEndpoint)) return null
+    const { config, localEndpoint } = target
+    if (params.modelId === LOCAL_FALLBACK_MODEL_ID) return null
+    const baseUrl = inferenceBaseUrl(params, target)
+    if (!baseUrl) return null
 
     const targetModel = resolveRequestModel(config, params.modelId)
     const effectiveSystem = /qwen3/i.test(targetModel) ? `${params.systemPrompt}\n/no_think` : params.systemPrompt
-    const url = normalizeChatCompletionsEndpoint(config.baseUrl)
+    const url = normalizeChatCompletionsEndpoint(baseUrl)
     const sendRequest = (useResponseFormat: boolean) => {
       const body = {
         model: targetModel,
         temperature: 0.1,
         stream: false,
+        ...shortReplySettings(url),
         ...(useResponseFormat ? { response_format: { type: 'json_object' } } : {}),
         messages: [{ role: 'system', content: effectiveSystem }, { role: 'user', content: params.userPrompt }],
       }
@@ -115,7 +130,8 @@ export function createModelGateway(
     }
     const data = JSON.parse(await readResponseTextBounded(response, 512 * 1024)) as { choices?: Array<{ message?: { content?: unknown } }> } | null
     const content = data?.choices?.[0]?.message?.content
-    return typeof content === 'string' ? extractJsonObject<T>(content) : null
+      return typeof content === 'string' && !(config.apiKey && content.includes(config.apiKey))
+        ? extractJsonObject<T>(content) : null
   }
 
   return {
@@ -177,35 +193,39 @@ export function createModelGateway(
 
     async completeCloudText(params) {
       // Authorize and send using the same snapshot: settings hot reload must not redirect a Brain payload.
-      const { config } = state()
-      if (!config.baseUrl || !canUseSavedCloudChat(config)) return null
-      const url = normalizeChatCompletionsEndpoint(config.baseUrl)
+      const target = state()
+      const { config, localEndpoint } = target
+      const baseUrl = inferenceBaseUrl(params, target)
+      if (!baseUrl) return null
+      const url = normalizeChatCompletionsEndpoint(baseUrl)
       const response = await transport(url, { method: 'POST', headers: buildHeaders(config), signal: params.signal,
         body: JSON.stringify({ model: config.modelId, stream: false, max_tokens: 600, temperature: 0.3, ...shortReplySettings(url),
           messages: [{ role: 'system', content: /qwen3/i.test(config.modelId) ? `${params.systemPrompt}\n/no_think` : params.systemPrompt },
             { role: 'user', content: params.userPrompt }] }),
-      }, false)
+      }, localEndpoint)
       if (!response.ok) {
         await response.body?.cancel().catch(() => {})
         throw new ModelHttpError(response.status)
       }
       const data = JSON.parse(await readResponseTextBounded(response, 512 * 1024)) as { choices?: Array<{ message?: { content?: unknown } }> }
       const content = data?.choices?.[0]?.message?.content
-      return typeof content === 'string' ? stripThinkingBlocks(content) : ''
+      return typeof content === 'string' && !(config.apiKey && content.includes(config.apiKey))
+        ? stripThinkingBlocks(content) : ''
     },
 
     async streamText(params: TextStreamParams): Promise<string | null> {
-      const { config, localEndpoint, remoteConfigured } = state()
-      if (!remoteConfigured || !config.baseUrl || (params.localOnly && !localEndpoint)) {
-        return null
-      }
+      const target = state()
+      const { config, localEndpoint } = target
+      if (params.modelId === LOCAL_FALLBACK_MODEL_ID) return null
+      const baseUrl = inferenceBaseUrl(params, target)
+      if (!baseUrl) return null
 
       const targetModel = resolveRequestModel(config, params.modelId)
       const effectiveSystem = /qwen3/i.test(targetModel)
         ? `${params.systemPrompt}\n/no_think`
         : params.systemPrompt
 
-      const response = await transport(normalizeChatCompletionsEndpoint(config.baseUrl), {
+      const response = await transport(normalizeChatCompletionsEndpoint(baseUrl), {
         method: 'POST',
         headers: buildHeaders(config),
         body: JSON.stringify({
@@ -220,7 +240,11 @@ export function createModelGateway(
         signal: params.signal,
       }, localEndpoint)
 
-      return readModelStream(response, params.onDelta)
+      if (!config.apiKey) return readModelStream(response, params.onDelta)
+      const text = await readModelStream(response, () => {})
+      if (text.includes(config.apiKey)) return null
+      await params.onDelta(text)
+      return text
     },
   }
 }

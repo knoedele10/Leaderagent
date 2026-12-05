@@ -19,7 +19,7 @@ function buildAgent(queryResult: BrainQuery, opts?: { live?: CitationItem[]; mis
       async resolveForAnswer(_v, id) {
         if (id === 'c-ocr') return cite(id, '按截图顺序整理。原截图左侧标为学生，文字为 OCR 初稿。')
         if (id === 'c-xu') return cite(id, '徐汇校区线下试听需提前一天确认档期与预约流程。')
-        if (id === 'c-chat') return cite(id, '- 【聊天记录】\n- 【联系人】\n- *12:27:57*\n- **老师** 每天在群里打卡练习口语。'
+        if (id === 'c-chat') return cite(id, '- 【聊天记录】\n- 【联系人】\n- *12:27:57*\n- **老师** 每天在群里打卡练习口语，并记录遇到的表达难点。'
           + '【链接或账号已隐去】' + '字'.repeat(295) + '【未闭合')
         const liveMatch = opts?.live?.find(item => item.citationId === id)
         if (liveMatch) return liveMatch
@@ -190,7 +190,8 @@ test('G09 T2 guards personnel risk, G03/G04 transcript filters work, and direct 
   }, { live: [cite('c-live', '线上报名成功 · 聊天截图转录')] }).run({
     mode: 'ask', viewer, prompt: g04Query, onTrace() {}, onDelta() {},
   })
-  assert.equal(g04Res.answer.kind, 'needs_more_info')
+  assert.equal(g04Res.answer.kind, 'needs_verification')
+  assert.doesNotMatch(g04Res.finalText, /排课的时间段/)
 
   const directClean = await buildAgent({
     match_mode: 'direct', recommended_confidence: 'high', matched_skills: [], private_cards: [],
@@ -201,5 +202,16 @@ test('G09 T2 guards personnel risk, G03/G04 transcript filters work, and direct 
   }).run({ mode: 'ask', viewer, prompt: '学员拉进学习群以后大家都不太说话，怎么带动群里的口语打卡和活跃氛围？', onTrace() {}, onDelta() {} })
   assert.equal(directClean.answer.kind, 'answered')
   assert.doesNotMatch(directClean.finalText, /【聊天记录】|【联系人】|12:27:57|\*\*老师\*\*|【链接或账号已隐去】|【未闭合|【$/)
-  assert.match(directClean.finalText, /老师：每天在群里打卡练习口语/)
+  assert.match(directClean.finalText, /每天在群里打卡练习口语，并记录遇到的表达难点。/)
+  assert.doesNotMatch(directClean.finalText, /老师[:：]|字{3}/)
+})
+
+test('hygiened 老师: format still yields scored transcript steps', () => {
+  const cleaned: BrainCard = { id: 'CASE-CLEAN', card_type: 'case_summary', title: '线上报名成功', statement: '',
+    tags: { visibility: 'public' },
+    response: ['老师：你需要先了解学员基础情况，再安排试听时段。',
+      '老师：如果家长时间冲突，可以提前一天和教务确认改期。'].join('\n') }
+  const steps = analogicalActions(cleaned, { query: '试听改期怎么安排', stripPricingTerms: true })
+  assert.ok(steps.length >= 1)
+  assert.match(steps[0]!, /试听|改期|时间/)
 })

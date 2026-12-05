@@ -50,6 +50,17 @@ test('bridge caps concurrency, time, output and reports configuration failures s
   assert.deepEqual(await noisy.query({ ...request, signal: ctrl.signal }), { ok: false, reason: 'aborted' })
 })
 
+test('only the build channel uses a 120-second write timeout', async t => {
+  const clock = t.mock.method(globalThis, 'setTimeout')
+  // Node exits immediately on the Python CLI flags; only the scheduled deadlines matter here.
+  const bridge = createBrainBridge({ enabled: true, pythonBin: process.execPath, pythonDir: tmpdir(),
+    queryTimeoutMs: 1234, writeTimeoutMs: 2345, refreshEmbeddings: false })
+  await bridge.build()
+  await bridge.query({ query: 'question', viewerRole: 'employee' })
+  await bridge.compile()
+  assert.deepEqual(clock.mock.calls.map(call => call.arguments[1]), [120_000, 1234, 2345])
+})
+
 test('manifest reader filters paths and fails closed on an incomplete hot update', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'leader-artifacts-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

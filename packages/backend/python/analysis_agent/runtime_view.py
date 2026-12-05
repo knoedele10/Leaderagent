@@ -15,6 +15,21 @@ def _norm(value: object) -> str:
     return str(value).strip().casefold()
 
 
+def _bound_values(card: BrainCard, key: str) -> list[str]:
+    value = card.conditions.get(key)
+    values = value if isinstance(value, list) else [value]
+    return [_norm(item) for item in values if item is not None]
+
+
+def condition_implied(card: BrainCard, key: str, conditions: dict[str, str]) -> bool:
+    """Online delivery needs no physical campus unless the card itself scopes online to a campus."""
+    if key != "campus" or _norm(conditions.get("format", "")) != "online":
+        return False
+    online = "online" in _bound_values(card, "format")
+    concrete = any(value not in ("all", "any", "unknown") for value in _bound_values(card, "campus"))
+    return not (online and concrete)
+
+
 def card_rule_exclusions(card: BrainCard, graph: KnowledgeGraph) -> list[dict[str, list[str]]]:
     """Read structured rule exclusions from kb_anchors so runtime filtering matches KnowledgeService."""
     out: list[dict[str, list[str]]] = []
@@ -31,9 +46,10 @@ def card_rule_exclusions(card: BrainCard, graph: KnowledgeGraph) -> list[dict[st
 def scope_missing(card: BrainCard, conditions: dict[str, str], *, context: frozenset[str] = frozenset(),
                   exclusions: list[dict[str, list[str]]] | None = None) -> set[str] | None:
     """None means a known condition disagrees or triggers an exclusion; a set reports missing conditions."""
-    missing = {key for key in card.decisive_conditions if key not in context and not conditions.get(key)}
+    missing = {key for key in card.decisive_conditions
+               if key not in context and not conditions.get(key) and not condition_implied(card, key, conditions)}
     for key, expected in card.conditions.items():
-        if key in context or expected in ("all", "any", "unknown", None):
+        if key in context or expected in ("all", "any", "unknown", None) or condition_implied(card, key, conditions):
             continue
         known = conditions.get(key)
         allowed = [_norm(x) for x in (expected if isinstance(expected, list) else [expected])]
@@ -150,7 +166,8 @@ def missing_local_conditions(
         if not _matches_conditions(replace(card, conditions=known, decisive_conditions=[]), conditions):
             continue
         scoped = [key for key, value in card.conditions.items() if value not in ("all", "any", "unknown", None)]
-        missing.update(key for key in [*scoped, *card.decisive_conditions] if not conditions.get(key))
+        missing.update(key for key in [*scoped, *card.decisive_conditions]
+                       if not conditions.get(key) and not condition_implied(card, key, conditions))
     return sorted(missing)
 
 

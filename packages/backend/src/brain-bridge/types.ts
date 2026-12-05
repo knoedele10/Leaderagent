@@ -11,6 +11,7 @@ export interface BrainMatchScore {
   literal: number
   archetype: number
   semantic: number
+  case_detail?: number
   total: number
   hop: number
 }
@@ -21,6 +22,7 @@ export interface BrainCard {
   statement: string
   response?: string
   steps?: string[]
+  case_distilled?: boolean
   kb_citation_ids?: string[]
   match_score?: BrainMatchScore
   conditions?: Record<string, unknown>
@@ -99,6 +101,8 @@ function isMatchScore(value: unknown): value is BrainMatchScore {
     && Number.isFinite(value.cosine) && Math.abs(value.cosine) <= 1)
     && ['literal', 'archetype', 'semantic', 'total'].every(key =>
       typeof value[key] === 'number' && Number.isFinite(value[key]) && value[key] >= 0)
+    && (value.case_detail === undefined || (typeof value.case_detail === 'number'
+      && Number.isFinite(value.case_detail) && value.case_detail >= 0))
     && (value.hop === 0 || value.hop === 1 || value.hop === 2)
 }
 
@@ -107,6 +111,7 @@ function isCard(value: unknown): value is BrainCard {
     && isRecord(value.tags) && (value.tags.visibility === 'public' || value.tags.visibility === 'private')
     && (value.tags.risks === undefined || Array.isArray(value.tags.risks) && value.tags.risks.every(validRisk))
     && (value.steps === undefined || isStringArray(value.steps))
+    && (value.case_distilled === undefined || typeof value.case_distilled === 'boolean')
     && (value.response === undefined || typeof value.response === 'string')
     && (value.kb_citation_ids === undefined || isStringArray(value.kb_citation_ids))
     && (value.match_score === undefined || isMatchScore(value.match_score))

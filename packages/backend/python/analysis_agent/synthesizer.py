@@ -20,6 +20,23 @@ def _public_cites(members: list[BrainCard]) -> list[str]:
     return list(dict.fromkeys(cites))
 
 
+def _decisive_scope(members: list[BrainCard]) -> list[str]:
+    scope: set[str] = set()
+    for member in members:
+        if member.tags.visibility != "public":
+            continue
+        names = member.conditions.get("campus")
+        if isinstance(names, list) and any(
+            isinstance(name, str) and name.strip().casefold() not in {"", "all", "any", "unknown"} for name in names
+        ):
+            scope.add("campus")
+        form = member.conditions.get("format")
+        choices = form if isinstance(form, list) else [form]
+        if any(value in ("online", "offline") for value in choices):
+            scope.add("format")
+    return [key for key in ("campus", "format") if key in scope]
+
+
 def build_framework_cards(
     base_cards: list[BrainCard],
     now_iso: str,
@@ -30,20 +47,24 @@ def build_framework_cards(
 
     trial_members = [c for c in non_entities if "试听预约与改期" in c.tags.scenes]
     if trial_members:
+        decisive = _decisive_scope(trial_members)
+        labels = {"campus": "适用校区", "format": "线上或线下"}
+        required = "与".join(labels[key] for key in decisive)
+        scope_check = f"先核清{required}" if required else "先核对适用依据"
         frameworks.append(
             BrainCard(
                 id="FW-0001",
                 card_type="framework",
                 title="试听预约与改期两步核验框架",
-                statement="先核清校区与线上/线下条件，再串行执行顾问初审与教务复核。",
+                statement=f"{scope_check}，再串行执行顾问初审与教务复核。",
                 cue="员工询问试听预约、改期时限或流程准备时触发",
-                response="缺失条件时先给通用四要素并自然反问（最多5轮）；条件齐全匹配具体细则。",
+                response="依据缺少适用条件时先问清条件，条件齐全后匹配具体细则。",
                 steps=[
-                    "Step 1：校验线上/线下及校区，缺失时先给通用核对单并追问。",
+                    f"Step 1：{scope_check}；仅在依据明确区分适用条件时追问。",
                     "Step 2：按「顾问初审 -> 教务复核」串联推进，标明改期提前量。",
                 ],
-                decisive_conditions=["campus", "format"],
-                boundary_note="通用步骤可答；具体改期小时数与锁教室时限仅在校区和形式明确后输出。",
+                decisive_conditions=decisive,
+                boundary_note="通用步骤可答；具体改期小时数与锁教室时限仅按已核实的适用依据输出。",
                 tags=CardTags(
                     category="思维方式",
                     stability="相对稳定",

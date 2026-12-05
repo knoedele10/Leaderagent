@@ -85,7 +85,20 @@ test('admin sees public generated cards, thinking trace & recall scores, and one
   const overview = await call('/api/admin/brain', admin)
   assert.equal(overview.status, 200)
   assert.equal(overview.data.summary.cardCount, rebuilt.data.summary.cardCount)
+  assert.equal(typeof overview.data.hygieneReport?.kept, 'number')
   assert.doesNotMatch(overview.raw, /雪豹/)
+
+  const rejected = await call('/api/admin/materials', admin, 'POST', {
+    name: '目录摘要.md', kind: 'kb_fact', deferSync: true,
+    content: '- [基础资料](./a) · 16 张截图\n- [朋友圈培训](./b) · 3 张截图\n\n按截图顺序整理。文字为 OCR 初稿。',
+  })
+  assert.equal(rejected.status, 400)
+  assert.equal(rejected.data.hygieneSummary.links, 2)
+  const rawSource = new DatabaseSync(fixture.knowledgeDbPath, { readOnly: true })
+  try {
+    const row = rawSource.prepare("SELECT text FROM knowledge_passages WHERE document_id='ui-pilot-refund' AND version='1' AND passage_id='p1'").get()
+    assert.match(String(row?.text), /开课前已付费/)
+  } finally { rawSource.close() }
 
   // 3. Admin chat turn -> trace + brain/explain recall scores; employee receives zero trace
   assert.equal((await call('/api/conversations', admin, 'POST', { id: 'adm-trace' })).status, 201)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import partial
 import json
 from pathlib import Path
 import sys
@@ -11,6 +12,7 @@ from typing import Any
 from .brain_projection import refresh_brain
 from .brain_store import BrainStore
 from .brain_writer import load_knowledge_graph
+from .case_distiller import distill_case_records
 from .embedding_projection import refresh_published_embeddings
 from .extractor import extract_cards_from_records
 from .graph_builder import query_graph
@@ -49,21 +51,33 @@ def run_build(
         fallback_to_pilot=fallback_to_pilot,
     )
     llm_client = (
-        OllamaJsonClient.from_workspace_env(root) if mode in ("auto", "llm") else None
+        OllamaJsonClient.from_workspace_env(root, brain_dir=resolved_out) if mode in ("auto", "llm") else None
     )
     embed_client = (
         OllamaEmbedClient.from_workspace_env(root) if mode in ("auto", "llm") else None
     )
-    if llm_client is not None and not is_loopback_url(llm_client.base_url):
-        llm_client = None
-    cards, extractor_mode = extract_cards_from_records(records, mode=mode, llm_client=llm_client)
+    distiller = None
+    distiller_mode = None
+    if llm_client is not None:
+        distiller = partial(distill_case_records, llm_client=llm_client, model_id=llm_client.model_id,
+                            cache_path=resolved_out / "state" / "distill_cache.json")
+        distiller_mode = f"llm:{llm_client.model_id}"
+    hygiene_report: dict[str, object] = {}
+    cards, extractor_mode = extract_cards_from_records(
+        records, mode=mode, llm_client=llm_client, report_out=hygiene_report,
+        distiller=distiller, extractor_mode=distiller_mode,
+    )
     with BrainStore.locked(resolved_out) as store:
         store.initialize()
         anchors = {record.citation_id: record.to_anchor_dict() for record in records}
-        store.set_baseline(cards, anchors, {"kb_source_mode": source_mode, "extractor_mode": extractor_mode})
+        current_cites = set(anchors)
+        store.drop_baseline(lambda card: any(cid in current_cites for cid in card.kb_citation_ids))
+        store.set_baseline(cards, anchors, {"kb_source_mode": source_mode, "extractor_mode": extractor_mode,
+                                           "hygiene_report": hygiene_report})
         store.save()
         result = refresh_brain(store, mode, embed_client)
-    return {**result, "source_mode": source_mode, "extractor_mode": extractor_mode}
+    return {**result, "source_mode": source_mode, "extractor_mode": extractor_mode,
+            "hygiene_report": hygiene_report}
 
 
 def run_query(

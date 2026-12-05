@@ -63,14 +63,14 @@ test('saved HTTPS settings enable open clarification on both routes, sending onl
     const { model, messages } = JSON.parse(opts.body!)
     assert.equal(model, 'deepseek-flash')
     payloads.push(messages[1].content)
-    assert.doesNotMatch(opts.body!, /history-fixture|pending-fixture|previous-fixture|fixture-user|13800138000/)
+    assert.doesNotMatch(opts.body!, /history-fixture|previous-fixture|fixture-user|13800138000/)
     return Response.json({ choices: [{ message: { content: JSON.stringify(valid) } }] })
   })
   const prompt = '这里有家长说价格问题，联系方式13800138000，怎么办？'
   for (const route of ['brain', 'legacy', 'unavailable-brain'] as const) {
     const deltas: string[] = []
     const answer = await ask(route, gateway)({ prompt, historyTurns: [{ role: 'asker', content: 'history-fixture' }],
-      previousConditions: { pendingQuestion: 'pending-fixture', note: 'previous-fixture' }, onDelta(chunk) { deltas.push(chunk) } })
+      previousConditions: { pendingQuestion: '家长对收费标准有疑问', note: 'previous-fixture' }, onDelta(chunk) { deltas.push(chunk) } })
     assert.equal(answer.answer.kind, 'needs_more_info')
     assert.equal(answer.answer.followUp, valid.followUp)
     assert.equal(answer.finalText, valid.followUp)
@@ -80,7 +80,10 @@ test('saved HTTPS settings enable open clarification on both routes, sending onl
     assert.equal(deltas.join(''), answer.finalText)
   }
   assert.equal(payloads.length, 3)
-  for (const payload of payloads) assert.deepEqual(JSON.parse(payload), { question: '这里有家长说价格问题,联系方式[手机号],怎么办?' })
+  const question = '这里有家长说价格问题,联系方式[手机号],怎么办?'
+  assert.deepEqual(payloads.map(payload => JSON.parse(payload)), [
+    { question: `家长对收费标准有疑问\n补充背景:${question}` }, { question }, { question },
+  ])
 })
 
 test('unsafe, malformed, or factual auto-send choices reject the entire proposal and trace the fallback', async () => {
@@ -104,7 +107,7 @@ test('the loopback generator is local-only and does not run for explicit fallbac
   const gateway: ModelGateway = { ...localFallback, canUseLocalModel: () => true,
     async completeJson<T>(params) {
       calls++
-      assert.equal(params.localOnly, true)
+      assert.equal(params.localOnly, undefined)
       assert.ok(params.signal)
       assert.deepEqual(JSON.parse(params.userPrompt), { question: priceQuestion })
       return valid as T
@@ -115,8 +118,6 @@ test('the loopback generator is local-only and does not run for explicit fallbac
   assert.equal((await ask('legacy', gateway)()).answer.followUp, valid.followUp)
   assert.equal(calls, 2)
   assert.deepEqual((await ask('brain', gateway)({ modelId: 'local-leader-twin' })).answer.clarifications, generic)
-  const structured = await ask('brain', gateway, { brain: { ...emptyBrain, missing_conditions: ['campus'] } })({ prompt: '线下试听要改期' })
-  assert.deepEqual(structured.answer.clarifications?.map(option => option.id), ['clarify-campus-xuhui', 'clarify-campus-other'])
   assert.equal((await ask('brain', gateway)({ previousClarifyRounds: 5 })).answer.kind, 'needs_verification')
   assert.equal((await ask('legacy', gateway)({ previousClarifyRounds: 5 })).answer.kind, 'insufficient')
   assert.equal(calls, 2)

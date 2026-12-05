@@ -114,6 +114,12 @@ export function createAdminRoutes({
           ops, brain, liveKnowledge, syncKnowledge, actor, name, requestedKind: kind,
           text, sourceId, deferSync: body.deferSync === true,
         })
+        if ('rejected' in result) {
+          return sendOps(res, 400, {
+            error: { code: 'INVALID_INPUT', message: '该上传是目录/索引、内部单据或纯噪声，未进入知识库。' },
+            hygieneSummary: result.hygieneSummary,
+          })
+        }
         return sendOps(res, 201, result)
       }
       if (typeof kind !== 'string' || !Object.hasOwn(mapping, kind)) return invalid('素材类型无效。')

@@ -42,6 +42,51 @@ test('saved credentials are endpoint-bound, atomic, and retain a model on partia
   if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600)
 })
 
+test('the admin-selected cloud model accepts public candidate selection and text, never local-only leader tone', async () => {
+  const store = createModelSettingsStore({ dbPath: ':memory:' })
+  const endpoint = 'https://api.deepseek.com/v1'
+  const requests: Array<{ model: string; stream: boolean; response_format?: object; messages: unknown[] }> = []
+  const gateway = createModelGateway(() => store.getGatewayConfig(), async (url, init, local) => {
+    assert.equal(local, false)
+    assert.equal(url, `${endpoint}/chat/completions`)
+    assert.equal(init.headers?.Authorization, 'Bearer admin-fixture-key')
+    const body = JSON.parse(init.body!)
+    requests.push(body)
+    if (body.stream) return new Response('data: {"choices":[{"delta":{"content":"公开回复。"}}]}\n\ndata: [DONE]\n\n', {
+      headers: { 'Content-Type': 'text/event-stream' },
+    })
+    return Response.json({ choices: [{ message: { content: body.response_format ? '{"order":[1]}' : '公开回复。' } }] })
+  })
+  store.save({ provider: 'deepseek', apiKey: 'admin-fixture-key', modelId: 'admin-selected-model' })
+  assert.equal(gateway.canUseLocalModel?.(), false)
+  const candidates = { modelId: 'stale-client-model', systemPrompt: '从公开候选选择，只返回 JSON。',
+    userPrompt: JSON.stringify({ candidates: [{ index: 0, action: '核对记录' }, { index: 1, action: '确认责任人' }] }) }
+  assert.deepEqual(await gateway.completeJson<{ order: number[] }>(candidates), { order: [1] })
+  assert.deepEqual(requests[0]?.response_format, { type: 'json_object' })
+  assert.equal(await gateway.completeCloudText!(candidates), '公开回复。')
+  const chunks: string[] = []
+  assert.equal(await gateway.streamText({ ...candidates, onDelta(chunk) { chunks.push(chunk) } }), '公开回复。')
+  assert.deepEqual(chunks, ['公开回复。'])
+
+  const privateTone = { ...candidates, localOnly: true, userPrompt: '仅限本地的领导私密语气提示' }
+  assert.equal(await gateway.completeJson(privateTone), null)
+  assert.equal(await gateway.completeCloudText!(privateTone), null)
+  assert.equal(await gateway.streamText({ ...privateTone, onDelta() { assert.fail('private tone streamed') } }), null)
+  assert.deepEqual(requests.map(({ model, stream }) => [model, stream]), [
+    ['admin-selected-model', false], ['admin-selected-model', false], ['admin-selected-model', true],
+  ])
+  assert.doesNotMatch(JSON.stringify(requests), /领导私密语气提示/)
+})
+
+test('an environment-only cloud endpoint is not authorized for online inference', async () => {
+  const gateway = createModelGateway(() => ({ baseUrl: 'https://api.deepseek.com/v1', modelId: 'env-model',
+    modelLabel: 'fixture', apiKey: 'env-fixture-key', supportsImage: false }), () => assert.fail('unauthorized cloud call'))
+  const prompts = { systemPrompt: 'test', userPrompt: 'public question' }
+  assert.equal(await gateway.completeJson(prompts), null)
+  assert.equal(await gateway.completeCloudText!(prompts), null)
+  assert.equal(await gateway.streamText({ ...prompts, onDelta() {} }), null)
+})
+
 test('a valid JSON null provider response has no completion', async () => {
   const gateway = createModelGateway(() => ({ baseUrl: 'http://127.0.0.1:11434/v1', modelId: 'fixture', modelLabel: 'fixture', supportsImage: false }),
     async () => Response.json(null))

@@ -10,6 +10,7 @@ import type { BrainBridge, BrainPublish, BrainReceipt, BrainReply } from './type
 export * from './types.js'
 
 export const MAX_MATERIAL_BYTES = 1024 * 1024
+const BUILD_WRITE_TIMEOUT_MS = 120_000
 const workspace = fileURLToPath(new URL('../../../../', import.meta.url))
 const defaultPythonDir = fileURLToPath(new URL('../../python/', import.meta.url))
 const invalid = { ok: false, reason: 'invalid_reply' } as const
@@ -38,6 +39,7 @@ export function createBrainBridge(options: {
   }
   const send = createStdioClient(settings)
   const sendWrite = createStdioClient({ ...settings, maxConcurrent: 1 })
+  const sendBuild = createStdioClient({ ...settings, maxConcurrent: 1, writeTimeoutMs: BUILD_WRITE_TIMEOUT_MS })
   const background = createStdioClient({ ...settings, maxConcurrent: 1, writeTimeoutMs: 90_000 })
   const refresh = enabled && (options.refreshEmbeddings ?? (!process.env.NODE_TEST_CONTEXT
     && process.env.WORKBENCH_BRAIN_EMBED_REFRESH !== 'disabled'))
@@ -46,7 +48,8 @@ export function createBrainBridge(options: {
   const call = (body: Record<string, unknown>, signal?: AbortSignal): Promise<BrainReply<unknown>> =>
     enabled ? send({ ...body, brain_dir: brainDir }, signal) : Promise.resolve(disabled)
   const write = (body: Record<string, unknown>): Promise<BrainReply<unknown>> => enabled
-    ? queueBrainWrite(brainDir, () => sendWrite({ ...body, brain_dir: brainDir })) : Promise.resolve(disabled)
+    ? queueBrainWrite(brainDir, () => (body.action === 'build' ? sendBuild : sendWrite)({ ...body, brain_dir: brainDir }))
+    : Promise.resolve(disabled)
   return {
     enabled,
     brainDir,

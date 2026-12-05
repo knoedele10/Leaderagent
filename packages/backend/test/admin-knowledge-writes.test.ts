@@ -31,7 +31,10 @@ async function fixture(t: TestContext) {
 test('a published rule change and restricted index appear together, never as intermediate flags', async t => {
   const { live, reader, snapshot } = await fixture(t)
   const old = snapshot()
-  assert.ok(live.store.reviewedCandidates('临时授权', {}, 'policy').some(hit => hit.passageId === 'p2'))
+  const publicMatches = [...live.store.reviewedCandidates('临时授权', {}, 'policy')]
+  assert.deepEqual(publicMatches.map(hit => ({ id: hit.passageId, text: hit.text })), [
+    { id: 'p1', text: '填写表单乙。' },
+  ])
   let observed: ReturnType<typeof snapshot> | undefined
   live.db.function('observe_kb_release', () => { observed = snapshot(); return 0 })
   live.db.exec(`CREATE TRIGGER observe_release AFTER UPDATE OF published ON knowledge_documents
@@ -40,7 +43,8 @@ test('a published rule change and restricted index appear together, never as int
   assert.deepEqual(observed, old)
   assert.deepEqual(snapshot().docs, old.docs)
   assert.equal(reader.prepare('SELECT visibility FROM knowledge_passage_rules').get()?.visibility, 'private')
-  assert.deepEqual([...live.store.reviewedCandidates('临时授权', {}, 'policy')].map(hit => hit.passageId), ['p1'])
+  assert.deepEqual([...live.store.reviewedCandidates('临时授权', {}, 'policy')], [])
+  assert.deepEqual([...live.store.reviewedCandidates('填写表单乙', {}, 'policy')].map(hit => hit.passageId), ['p1'])
   assert.equal((await live.port.preview({ userId: 'e', role: 'employee' }, citationId)).status, 'forbidden')
 })
 

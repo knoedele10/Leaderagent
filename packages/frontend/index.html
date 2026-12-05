@@ -130,25 +130,26 @@
       <button type="button" class="leader-jump-latest" data-act="jump-latest" hidden>回到最新</button>
       <form class="leader-composer" data-leader="composer">
         <div class="leader-input-row">
-          <textarea data-act="question" aria-label="输入问题" placeholder="输入你的问题…" rows="2" maxlength="4000"></textarea>
+          <textarea data-act="question" aria-label="输入问题" placeholder="输入你的问题…" rows="1" maxlength="4000"></textarea>
           <div class="leader-composer-actions">
-            <div class="leader-model-picker" data-leader="model-picker">
-              <button type="button" class="leader-model-trigger" data-act="choose-model" aria-haspopup="menu"
-                aria-expanded="false" aria-controls="leader-model-menu" disabled>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 8 4.5-8 4.5-8-4.5L12 4Zm-8 8.5 8 4.5 8-4.5m-16 4 8 4.5 8-4.5"/></svg>
-                <span data-leader="model-label">回复模型</span>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </button>
-              <div class="leader-model-panel" data-leader="model-panel" hidden>
-                <p class="leader-model-heading" id="leader-model-heading">回复模型</p>
-                <div id="leader-model-menu" role="menu" aria-labelledby="leader-model-heading"></div>
-                <p class="leader-model-status" data-leader="model-status" role="status" hidden></p>
-              </div>
-            </div>
             <p class="leader-help leader-key-hint">Enter 发送 · Shift+Enter 换行</p>
-            <button type="submit" class="leader-primary leader-send" data-act="send" aria-label="发送" title="发送" disabled>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
-            </button>
+            <div class="leader-composer-end">
+              <div class="leader-model-picker" data-leader="model-picker">
+                <button type="button" class="leader-model-trigger" data-act="choose-model" aria-haspopup="menu"
+                  aria-expanded="false" aria-controls="leader-model-menu" disabled>
+                  <span data-leader="model-label">回复模型</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="leader-model-panel" data-leader="model-panel" hidden>
+                  <p class="leader-model-heading" id="leader-model-heading">回复模型</p>
+                  <div id="leader-model-menu" role="menu" aria-labelledby="leader-model-heading"></div>
+                  <p class="leader-model-status" data-leader="model-status" role="status" hidden></p>
+                </div>
+              </div>
+              <button type="submit" class="leader-primary leader-send" data-act="send" aria-label="发送" title="发送" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+              </button>
+            </div>
           </div>
         </div>
         <p class="leader-help" data-leader="send-error" role="status"></p>

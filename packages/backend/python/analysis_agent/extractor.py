@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 
 from .archetypes import detect_archetypes, synthesize_archetype_cards
+from .case_distiller import CaseDistillations, CaseDistiller
 from .kb_reader import RawKnowledgeRecord
 from .llm_client import OllamaJsonClient
 from .models import BrainCard, CardRelation, CardTags, compute_confidence, utc_now_iso
+from .record_hygiene import META_MANIFEST, RAW_CHAT, HygieneReport, hygiene
 from .synthesizer import build_framework_cards, build_skill_cards, build_style_card
 from .tag_rules import (
     detect_entities_in_text,
@@ -20,10 +23,10 @@ from .tag_rules import (
 )
 
 
-def _kind_mapping(kind: str) -> tuple[str, str, str, str]:
+def _kind_mapping(kind: str, role: str = "") -> tuple[str, str, str, str]:
     if kind == "judgment":
         return "judgment", "SELF", "决策原则", "interview"
-    if kind == "case":
+    if kind == "case" or (kind == "fact" and role == RAW_CHAT):
         return "case_summary", "CASE", "习惯", "document"
     return "policy_rule", "RULE", "决策原则", "document"
 
@@ -61,14 +64,33 @@ def _make_entity_card(ent: dict[str, object], cite_id: str, now_iso: str) -> Bra
 def _build_base_cards(
     records: list[RawKnowledgeRecord],
     now_iso: str,
-) -> list[BrainCard]:
+    report: HygieneReport,
+    distiller: CaseDistiller | CaseDistillations | None,
+) -> tuple[list[BrainCard], list[RawKnowledgeRecord], bool]:
     cards: list[BrainCard] = []
+    kept_records: list[RawKnowledgeRecord] = []
+    cases: dict[str, tuple[RawKnowledgeRecord, BrainCard]] = {}
     entity_cards: dict[str, BrainCard] = {}
     entity_sources: dict[str, list[str]] = defaultdict(list)
     counters: dict[str, int] = defaultdict(int)
 
     for rec in records:
-        full_text = "\n".join(p for p in (rec.title, rec.context, rec.text) if p)
+        outcome = hygiene(rec.title, rec.text)
+        role = str(outcome["role"])
+        if not outcome["keep"]:
+            if role == META_MANIFEST:
+                report.dropped_meta += 1
+            else:
+                report.quarantined_voucher += 1
+                report.quarantined_ids.append(rec.citation_id)
+            continue
+        cleaned = str(outcome["cleaned_text"])
+        kept_records.append(rec)
+        steps = list(outcome["steps"]) or extract_steps(cleaned)
+        report.kept += 1
+        report.dropped_noisy_lines += int(outcome["dropped_noisy"])
+        report.deduped_steps += int(outcome["deduped"])
+        full_text = "\n".join(p for p in (rec.title, rec.context, cleaned) if p)
         scenario = str(rec.rule.get("scenario", "")) if isinstance(rec.rule, dict) else ""
         topics = detect_topics(full_text, category=rec.category, scenario=scenario)
         scenes = detect_scenes(full_text, category=rec.category, scenario=scenario)
@@ -76,9 +98,7 @@ def _build_base_cards(
         risks = detect_risks(full_text)
         qtypes = detect_question_types(rec.kind, full_text)
         conditions, exclusions, decisive = extract_conditions(rec)
-        steps = extract_steps(rec.text)
-
-        card_type, prefix, category, source_level = _kind_mapping(rec.kind)
+        card_type, prefix, category, source_level = _kind_mapping(rec.kind, role)
         counters[prefix] += 1
         card_id = f"{prefix}-{counters[prefix]:04d}"
 
@@ -101,7 +121,7 @@ def _build_base_cards(
             title=rec.title,
             statement=steps[0] if steps else rec.title,
             cue=f"涉及{'、'.join(scenes)}场景，且{rec.locator or '命中对应规则'}",
-            response=rec.text,
+            response=cleaned,
             steps=steps,
             conditions=conditions,
             exclusions=exclusions,
@@ -125,6 +145,19 @@ def _build_base_cards(
             updated_at=now_iso,
         ).validate_and_normalize()
         cards.append(card)
+        if distiller is not None and card_type == "case_summary" and role == RAW_CHAT and rec.visibility == "public":
+            cases[rec.citation_id] = (rec, card)
+
+    distilled = distiller(
+        [rec for rec, _ in cases.values()], {cid: card.response for cid, (_, card) in cases.items()},
+    ) if callable(distiller) and cases else distiller
+    used_distiller = False
+    if isinstance(distilled, Mapping):
+        for cid, (_, card) in cases.items():
+            if result := distilled.get(cid):
+                card.statement, card.steps = result["statement"], list(result["steps"])
+                card.case_distilled = True
+                used_distiller = True
 
     public_ids = {r.citation_id for r in records if r.visibility == "public" and r.status == "reviewed"}
     for ent_id, ent_card in entity_cards.items():
@@ -132,7 +165,7 @@ def _build_base_cards(
         if not public_ids.intersection(ent_card.kb_citation_ids):
             ent_card.tags.visibility = "private"
         cards.append(ent_card.validate_and_normalize())
-    return cards
+    return cards, kept_records, used_distiller
 
 
 def _norm_vals(val: object) -> set[str]:
@@ -239,17 +272,25 @@ def extract_cards_from_records(
     records: list[RawKnowledgeRecord],
     mode: str = "auto",
     llm_client: OllamaJsonClient | None = None,
+    report_out: dict | None = None,
+    *,
+    distiller: CaseDistiller | CaseDistillations | None = None,
+    extractor_mode: str | None = None,
 ) -> tuple[list[BrainCard], str]:
     """Distill KB records into all 7 card types, mother principles, and relations."""
     now_iso = utc_now_iso()
-    base_cards = _build_base_cards(records, now_iso)
+    report = HygieneReport()
+    base_cards, kept_records, used_distiller = _build_base_cards(records, now_iso, report, distiller)
     _wire_dynamic_relations(base_cards, records)
-    public_records = [r for r in records if r.visibility == "public" and r.status == "reviewed"]
+    public_records = [r for r in kept_records if r.visibility == "public" and r.status == "reviewed"]
     public_cards = [c for c in base_cards if c.tags.visibility == "public" and c.status == "confirmed"]
     arch_cards, arch_mode = synthesize_archetype_cards(public_cards, llm_client, mode, now_iso)
     frameworks = build_framework_cards(public_cards, now_iso)
     all_core = [*base_cards, *arch_cards, *frameworks]
     style_card, style_mode = build_style_card(public_records, llm_client, mode, now_iso)
     skills = build_skill_cards([*public_cards, *arch_cards, *frameworks], style_card.id, now_iso)
-    extractor_mode = "ollama_llm" if "ollama_llm" in (arch_mode, style_mode) else "rule"
-    return [*all_core, style_card, *skills], extractor_mode
+    synthesis_mode = "ollama_llm" if "ollama_llm" in (arch_mode, style_mode) else "rule"
+    if report_out is not None:
+        report_out.update(report.as_dict())
+    actual_mode = (extractor_mode or "llm") if used_distiller or synthesis_mode == "ollama_llm" else "rule"
+    return [*all_core, style_card, *skills], actual_mode

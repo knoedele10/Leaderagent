@@ -30,6 +30,15 @@ def cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
 
 
 def build_card_embedding_text(card: BrainCard) -> str:
+    if card.card_type == "case_summary":
+        head = [f"[{card.card_type}] {card.title[:160]}", card.statement[:120],
+                *(step[:100] for step in card.steps[:4])]
+        response = card.response
+        if len(response) > 1200:
+            # Sample across the passage so a long introduction cannot crowd out all detail.
+            middle = (len(response) - 400) // 2
+            response = "\n".join((response[:400], response[middle:middle + 400], response[-400:]))
+        return "\n".join(part for part in (*head, response) if part.strip())[:2000]
     parts = [
         f"[{card.card_type}] {card.title}",
         card.statement[:600],
@@ -58,9 +67,9 @@ class OllamaEmbedClient:
         def setting(key: str) -> str:
             return os.environ.get(key, env.get(key, ""))
 
-        base_url = (setting("WORKBENCH_EMBED_URL") or setting("WORKBENCH_MODEL_URL") or "http://127.0.0.1:11434/v1")
+        base_url = setting("WORKBENCH_EMBED_URL") or "http://127.0.0.1:11434/v1"
         model_id = setting("WORKBENCH_EMBED_MODEL") or "bge-m3:latest"
-        api_key = setting("WORKBENCH_MODEL_API_KEY")
+        api_key = setting("WORKBENCH_EMBED_API_KEY")
         return cls(base_url=base_url.rstrip("/"), model_id=model_id, api_key=api_key)
 
     def embed_texts(self, texts: list[str], timeout: float = 30.0) -> list[list[float]]:
@@ -114,7 +123,7 @@ def build_card_embeddings(
         if len(embs) != len(batch_cards):
             embs = []
             for txt in batch_texts:
-                one = embed_client.embed_texts([txt[:1200]])
+                one = embed_client.embed_texts([txt])
                 if len(one) != 1:
                     return {}, "offline"
                 embs.append(one[0])

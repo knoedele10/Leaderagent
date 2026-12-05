@@ -110,6 +110,15 @@ class BrainStore:
             self.set_baseline(graph.cards, graph.kb_anchors, summary)
         self.save()
 
+    def drop_baseline(self, predicate: Any) -> int:
+        """Remove derived cards whose source records are part of the current knowledge build."""
+        stale = [cid for cid, raw in self.data["baseline"].items() if predicate(card_from_dict(raw))]
+        for cid in stale:
+            del self.data["baseline"][cid]
+        keep = set(self.data["baseline"])
+        self.data["active_base"] = [cid for cid in self.data.get("active_base", []) if cid in keep]
+        return len(stale)
+
     def set_baseline(self, cards: list[BrainCard], anchors: dict, summary: dict) -> list[BrainCard]:
         baseline = self.data["baseline"]
         identities = {

@@ -1,12 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
-import type { AuthUser, ConversationTurn } from '@leader/shared'
-import { getBusinessRecordId } from '../agent/business-records.js'
-import { analyzeTurn, isSameTaskFollowUp, isTopicReset } from '../agent/understand.js'
+import type { AuthUser } from '@leader/shared'
+import { replayAskTurn } from '../agent/ask-turn-replay.js'
 import type { BrainBridge } from '../brain-bridge/index.js'
 import type { LiveKnowledgeRuntime } from '../knowledge-adapter/live-knowledge.js'
-import type { KnowledgeConditions } from '../knowledge-adapter/port.js'
 import type { WorkbenchStore } from '../store/index.js'
 import { boundedText, invalid, missing, offline, readOptionalOpsJson, readOpsJson, sendOps } from './ops-http.js'
 
@@ -115,46 +113,10 @@ export function readAdminBrainOverview(brain: BrainBridge) {
       count: vecKeys.length,
     },
     artifactsVersion: manifest?.version ?? null,
+    hygieneReport: graph.source_summary?.hygiene_report ?? null,
     cards,
     anchors,
   }
-}
-
-function replayTurnContext(turns: ConversationTurn[], turnId: string) {
-  let prev: KnowledgeConditions | undefined
-  for (let i = 0; i < turns.length; i += 1) {
-    const turn = turns[i]!
-    if (turn.role !== 'asker') continue
-    const prompt = turn.content.trim()
-    const next = turns[i + 1]
-    const run = next?.role === 'twin' ? next.run : undefined
-    const target = turn.id === turnId || next?.id === turnId || run?.id === turnId || run?.turnId === turnId
-    if (run?.status !== 'completed' || !run.answer) { if (target) return null; continue }
-    const pending = isSameTaskFollowUp(prompt, prev) ? prev?.pendingQuestion ?? prev?.activeQuestion : undefined
-    const query = pending && !prompt.includes(pending) ? `${pending.slice(0, 240)}\n补充背景：${prompt}` : prompt
-    const understanding = analyzeTurn({ prompt, previousConditions: prev })
-    const conds = Object.fromEntries(Object.entries(understanding.conditions)
-      .filter((pair): pair is [string, string] => typeof pair[1] === 'string' && pair[0] !== 'pendingQuestion' && pair[0] !== 'activeQuestion'))
-    if (target) {
-      const retrieved = run.trace.some(step => step.phase === 'gating' && step.knowledge)
-      return retrieved ? { query, conditions: conds } : null
-    }
-    if (understanding.intent === 'social') continue
-    if (understanding.isContextlessOpening) {
-      if (!prev?.pendingQuestion || isTopicReset(prompt)) prev = undefined
-      continue
-    }
-    if (understanding.realtimeKind && getBusinessRecordId(prompt, understanding.realtimeKind)) {
-      prev = understanding.conditions
-      continue
-    }
-    prev = {
-      ...understanding.conditions,
-      activeQuestion: (pending ?? prompt).slice(0, 400),
-      ...(run.answer.kind === 'needs_more_info' ? { pendingQuestion: query.slice(-1200) } : {}),
-    }
-  }
-  return null
 }
 
 export function createAdminBrainRoutes({
@@ -188,7 +150,7 @@ export function createAdminBrainRoutes({
       const turnId = boundedText(body.turnId, 128, true)
       const conv = store.getConversationForUser(conversationId, actor.id)
       if (!conv) return missing('会话不存在或无权访问。')
-      const replayed = replayTurnContext(conv.turns, turnId)
+      const replayed = replayAskTurn(conv.turns, turnId)
       if (!replayed) return missing('未找到对应提问回合。')
       const reply = await brain.query({ query: replayed.query, viewerRole: 'employee', conditions: replayed.conditions })
       if (!reply.ok) {

@@ -38,13 +38,14 @@ export interface BusinessRecordPort {
   lookup(inquiry: BusinessRecordInquiry): Promise<BusinessRecordLookupResult>
 }
 
-const RECORD_ID: Record<RealtimeQueryKind, RegExp> = {
+const RECORD_ID: Record<Exclude<RealtimeQueryKind, 'learner_record'>, RegExp> = {
   refund_status: /退款(?:单号|编号|单编号)[：:\s]*(?:是[：:\s]*)?([A-Za-z0-9][A-Za-z0-9_-]{2,63})(?![A-Za-z0-9_-])/,
   payment_order: /(?:订单|交易|支付|付款)(?:单号|编号|号|流水号)[：:\s]*(?:是[：:\s]*)?([A-Za-z0-9][A-Za-z0-9_-]{2,63})(?![A-Za-z0-9_-])/,
   schedule_slots: /(?:试听)?场次(?:编号|号)[：:\s]*(?:是[：:\s]*)?([A-Za-z0-9][A-Za-z0-9_-]{2,63})(?![A-Za-z0-9_-])/,
 }
 
 export function getBusinessRecordId(prompt: string, kind: RealtimeQueryKind): string | undefined {
+  if (kind === 'learner_record') return undefined // No authorized student-record connector is configured.
   const ids = new Set(Array.from(prompt.matchAll(new RegExp(RECORD_ID[kind], 'g')), match => match[1]))
   return ids.size === 1 ? ids.values().next().value : undefined
 }

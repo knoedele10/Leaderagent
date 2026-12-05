@@ -6,6 +6,7 @@ import { quantitativeClaims } from './brain-claims.js'
 import { passesReplyGate, replyLimit, sentenceEnd, sentenceLimit } from './brain-reply-gates.js'
 import { cloudBusinessReply, traceComposition, type BrainReplyBasis, type ModelFallbackReason } from './cloud-presentation.js'
 import { LOCAL_FALLBACK_MODEL_ID } from './model-gateway.js'
+import { isOffTopicReply, type TurnFocus } from './turn-intents.js'
 
 function lockedText(answer: RunAnswer, style?: AskPipelineInput['answerStyle']) {
   const followUp = answer.followUp && answer.followUp !== answer.conclusion ? answer.followUp : undefined
@@ -15,23 +16,35 @@ function lockedText(answer: RunAnswer, style?: AskPipelineInput['answerStyle']) 
 }
 
 export async function composeBrainAnswer(run: AskPipelineInput, brain: BrainQuery, answer: RunAnswer,
-  query: string, basis: BrainReplyBasis, protectSteps: boolean, clarificationFallback?: ModelFallbackReason): Promise<string> {
-  const draft = lockedText(answer, run.answerStyle)
+  query: string, basis: BrainReplyBasis, options: {
+    hasCase: boolean; caseSynthesis?: string[]; clarificationFallback?: ModelFallbackReason; focus?: TurnFocus
+  }): Promise<string> {
+  const { hasCase, caseSynthesis, clarificationFallback, focus } = options
   let emitted = ''
   const safeToPolish = answer.kind === 'answered' && answer.confidence !== 'low'
     && !answer.pendingLeaderConfirm && !answer.clarifications?.length
-    && !answer.riskFlags.length && Boolean(answer.steps.length)
-  const useLocalModel = safeToPolish && run.gateway.canUseLocalModel?.() === true
-  if (safeToPolish && !useLocalModel) {
-    const reply = await cloudBusinessReply(run, basis, answer, protectSteps)
-    await traceComposition(run, reply.reason)
+    && !answer.riskFlags.length && Boolean(answer.steps.length || caseSynthesis?.length)
+  const loopback = run.gateway.canUseLocalModel?.() === true
+  const useLocalModel = safeToPolish && loopback && basis === 'analogy' && !hasCase && !answer.citations.length
+  if (safeToPolish && !useLocalModel && (!hasCase || caseSynthesis)) {
+    const reply = await cloudBusinessReply(run, basis, answer, !caseSynthesis, focus, caseSynthesis)
+    await traceComposition(run, reply.reason, caseSynthesis ? reply.value ? 'applied' : reply.reason ? 'fallback' : 'unavailable' : undefined)
     if (reply.value) {
       Object.assign(answer, reply.value)
       const rendered = lockedText(answer, run.answerStyle)
       await emitChunkedText(rendered, run.onDelta, run.signal)
       return rendered
     }
-  } else await traceComposition(run, clarificationFallback)
+  } else await traceComposition(run, clarificationFallback,
+    safeToPolish && hasCase ? 'unavailable' : undefined)
+  if (answer.kind === 'answered' && hasCase && !answer.steps.length) {
+    answer.kind = 'needs_verification'
+    answer.confidence = 'low'
+    answer.conclusion = '找到了相关案例。这个细节还需要核对引用原文，再确定怎么处理。'
+    answer.pendingLeaderConfirm = true
+    delete answer.replyDraft
+  }
+  const draft = lockedText(answer, run.answerStyle)
   if (useLocalModel && run.modelId !== LOCAL_FALLBACK_MODEL_ID && run.brain) {
     const stop = new AbortController()
     const signal = run.signal ? AbortSignal.any([run.signal, stop.signal]) : stop.signal
@@ -41,7 +54,7 @@ export async function composeBrainAnswer(run: AskPipelineInput, brain: BrainQuer
     const approvedClaims = new Set(quantitativeClaims(draft.normalize('NFKC')))
     const rejectSentence = () => { rejected = true; stop.abort() }
     async function emitSentence(sentence: string) {
-      if (sentence.length > sentenceLimit || !passesReplyGate(sentence, approvedClaims)) return rejectSentence()
+      if (sentence.length > sentenceLimit || !passesReplyGate(sentence, approvedClaims) || isOffTopicReply(focus, sentence)) return rejectSentence()
       run.signal?.throwIfAborted()
       await run.onDelta(sentence)
       emitted += sentence

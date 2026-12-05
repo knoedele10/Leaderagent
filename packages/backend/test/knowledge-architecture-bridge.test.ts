@@ -303,8 +303,7 @@ test('authenticated answer flow selects the approved refund clause, follows up a
     }
 
     const question = await ask('refund-step-one', '这笔退款能退多少？')
-    assert.equal(question.kind, 'needs_more_info')
-    assert.match(question.followUp ?? '', /开课/)
+    assert.equal(question.kind, 'insufficient')
     assert.deepEqual(question.citations, [])
 
     const answer = await ask('refund-step-two', '这位学员已经开课')

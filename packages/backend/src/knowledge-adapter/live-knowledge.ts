@@ -145,7 +145,7 @@ export function attachBrainKnowledgeSync(
         const fp = live.fingerprint()
         // Empty before the first KB build is Stage 2-only; empty after a KB build must remove stale anchors once.
         if (fp === lastSyncedFp || (!fp && lastSyncedFp === undefined)) return didSync ? 'synced' : 'unchanged'
-        const mode = process.env.WORKBENCH_BRAIN_SYNC_MODE === 'auto' ? 'auto' : 'rule'
+        const mode = process.env.WORKBENCH_BRAIN_SYNC_MODE === 'rule' ? 'rule' : 'auto'
         const built = await build({ dbPath: live.dbPath, mode, fallbackToPilot: false })
         if (!built.ok) return 'failed'
         synced(fp)

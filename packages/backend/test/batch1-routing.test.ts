@@ -42,19 +42,52 @@ test('Brain switches the active task before it combines a follow-up with stored 
   assert.equal(queries.length, beforeAside)
 })
 
-test('legacy calls include leader-only hints only on the local model path', async () => {
+test('Legacy open clarification sends only the redacted current question, never evidence or carried-over context', async () => {
+  const earlierQuestion = '家长对收费标准有疑问'
+  const prompt = '这里有家长说价格问题，联系方式13800138000，怎么办？'
+  const refinement = {
+    followUp: '家长是在问收费标准，还是想了解费用包含哪些服务？',
+    clarifications: [
+      { label: '说明收费项目', fill: '家长提到的收费项目是：' },
+      { label: '了解收费标准', fill: '我想了解课程的收费标准。' },
+    ],
+  }
   for (const local of [false, true]) {
+    const calls: Array<{ userPrompt: string; route: string; localOnly?: boolean }> = []
     const agent = createAgentRuntime({
       gateway: { ...baseGateway, isRemoteConfigured: () => true, canUseLocalModel: () => local,
-        async completeJson(params) {
-          assert.equal(params.userPrompt.includes('私密校验词'), local)
-          assert.equal(Boolean(params.localOnly), local)
-          return null
-        } },
-      knowledge: { async retrieve() { return { citations: [{ citationId: 'p', title: '公开流程', kind: 'policy', visibility: 'public' }],
-        leaderTrace: { privateItems: [{ citationId: 'p2', title: '私密校验词', kind: 'judgment', visibility: 'private' }], blockedItems: [] },
-      } }, async preview() { return { status: 'not_found' } } },
+        async completeJson<T>(params) {
+          calls.push({ route: 'local', userPrompt: params.userPrompt, localOnly: params.localOnly })
+          return refinement as T
+        },
+        async completeCloudText(params) {
+          calls.push({ route: 'cloud', userPrompt: params.userPrompt })
+          return JSON.stringify(refinement)
+        },
+        async streamText() { assert.fail('clarification must not stream through a model') } },
+      knowledge: {
+        async retrieve({ query, conditions }) {
+          assert.ok(query.includes(earlierQuestion))
+          assert.equal(conditions?.courseType, 'history-course-fixture')
+          return {
+            citations: [{ citationId: 'p', title: '公开收费制度', snippet: '公开依据校验词。', kind: 'policy', visibility: 'public' }],
+            leaderTrace: { privateItems: [{ citationId: 'p2', title: '私密校验词', kind: 'judgment', visibility: 'private' }], blockedItems: [] },
+          }
+        },
+        async preview() { return { status: 'not_found' } },
+      },
     })
-    await agent.run({ mode: 'ask', viewer, prompt: '转岗交接的制度是什么？', onTrace, onDelta })
+    const result = await agent.run({ mode: 'ask', viewer, prompt, onTrace, onDelta,
+      previousConditions: { activeQuestion: earlierQuestion, pendingQuestion: earlierQuestion, format: 'offline', courseType: 'history-course-fixture' },
+      historyTurns: [{ role: 'asker', content: earlierQuestion }, { role: 'twin', content: 'history-fixture' }],
+    })
+    assert.equal(result.answer.kind, 'needs_more_info')
+    assert.equal(result.finalText, refinement.followUp)
+    assert.deepEqual(result.answer.citations, [])
+    assert.equal(result.answer.leaderTrace?.privateItems[0]?.title, '私密校验词')
+    assert.deepEqual(calls.map(({ userPrompt, ...call }) => ({ ...call, data: JSON.parse(userPrompt) })), [{
+      route: local ? 'local' : 'cloud', ...(local ? { localOnly: undefined } : {}),
+      data: { question: '这里有家长说价格问题,联系方式[手机号],怎么办?' },
+    }])
   }
 })

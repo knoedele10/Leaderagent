@@ -2,6 +2,11 @@ import type { AuthUser, ConversationDetail, ConversationSummary, ConversationTur
 import { ApiRequestError, subscribeRunEvents, workbenchApi } from '../../api/client.js'
 import { actionButton, element, requiredElement } from '../../components/workbench-dom.js'
 import { bindAnswerDetails, feedbackLabel } from './answer-details.js'
+import {
+  clarificationConflictsKnownFormat,
+  groupCitationsByDocument,
+  knownFormatFromTurns,
+} from './chat-helpers.js'
 import { bindEmployeeTools } from './employee-tools.js'
 import { bindModelPicker } from './model-picker.js'
 
@@ -10,6 +15,7 @@ type AnswerPanel = {
   text: HTMLElement
   draft: HTMLElement
   draftText: HTMLElement
+  clarifications: HTMLElement
   sources: HTMLElement
   actions: HTMLElement
 }
@@ -20,6 +26,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   const chatStatus = requiredElement(root, '[data-leader="chat-status"]')
   const thread = requiredElement(root, '[data-leader="thread"]')
   const exchanges = requiredElement(root, '[data-leader="exchanges"]')
+  const jumpLatest = requiredElement<HTMLButtonElement>(root, '[data-act="jump-latest"]')
   const newChat = requiredElement<HTMLButtonElement>(root, '[data-act="new-chat"]')
   const topNewChat = requiredElement<HTMLButtonElement>(root, '[data-act="top-new-chat"]')
   const sidebarPanel = requiredElement(root, '#leader-sidebar')
@@ -52,6 +59,25 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
   let loading = false
   let noticeTimer = 0
   let stopWatching: (() => void) | undefined
+  let followBottom = true
+
+  function nearBottom(): boolean {
+    return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 48
+  }
+
+  function updateJumpLatest(): void {
+    jumpLatest.hidden = followBottom || exchanges.childElementCount === 0
+  }
+
+  function scrollToLatest(force = false): void {
+    if (!force && !followBottom) {
+      updateJumpLatest()
+      return
+    }
+    followBottom = true
+    thread.scrollTop = thread.scrollHeight
+    updateJumpLatest()
+  }
 
   function setSidebarOpen(open: boolean): void {
     sidebarPanel.hidden = !open
@@ -95,7 +121,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     const running = active?.turns.some((turn) => turn.run?.status === 'running')
     send.disabled = !user || busy || loading || Boolean(activeId && !active) || Boolean(running) || !question.value.trim()
     newChat.disabled = topNewChat.disabled = busy
-    models.setBusy(busy)
+    models.setBusy(busy || Boolean(running))
     sidebar.querySelectorAll('button').forEach((button) => { button.disabled = busy })
   }
 
@@ -166,6 +192,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       ? '正在生成…'
       : run?.status === 'failed' ? run.error?.message || '本轮生成失败，请重试。' : ''
     panel.status.hidden = !panel.status.textContent
+    panel.clarifications.replaceChildren()
     panel.sources.replaceChildren()
     panel.actions.replaceChildren()
     if (run?.status === 'failed') {
@@ -173,8 +200,10 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     }
     if (run?.status === 'completed' && run.answer) {
       const { answer } = run
+      const knownFormat = knownFormatFromTurns(active?.turns)
       for (const option of answer.clarifications ?? []) {
-        panel.actions.append(actionButton(option.label, `clarify-${turn.id}-${option.id}`, () => setDraft(option.fill, true)))
+        if (clarificationConflictsKnownFormat(knownFormat, option)) continue
+        panel.clarifications.append(actionButton(option.label, `clarify-${turn.id}-${option.id}`, () => setDraft(option.fill, true)))
       }
       if (replyDraft) {
         panel.actions.append(actionButton('复制回复草稿', 'copy-draft-' + turn.id, () => { void copyAnswerText(replyDraft, '回复草稿') }))
@@ -182,10 +211,14 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       if (answer.conclusion) {
         panel.actions.append(actionButton('复制结论', `copy-${turn.id}`, () => { void copyAnswerText(answer.conclusion, '结论') }))
       }
-      answer.citations.forEach((citation, index) => {
-        const label = answer.citations.length > 1 ? `查看原文 · ${citation.title}` : '查看原文'
+      const groups = groupCitationsByDocument(answer.citations)
+      groups.forEach((group, index) => {
+        const primary = group[0]!
+        const label = groups.length === 1 && group.length === 1
+          ? '查看原文'
+          : `查看原文 · ${primary.title}`
         panel.sources.append(actionButton(label, `source-${turn.id}-${index}`, (button) => {
-          void details.openSource(citation, button)
+          void details.openCitationGroup(group, button, answer.citations)
         }))
       })
       panel.actions.append(actionButton(feedbackLabel(run), `feedback-${turn.id}`, (button) => details.openFeedback(run, button)))
@@ -197,11 +230,13 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
         )
       }
     }
+    panel.clarifications.hidden = !panel.clarifications.childElementCount
     panel.sources.hidden = !panel.sources.childElementCount
     panel.actions.hidden = !panel.actions.childElementCount
   }
 
   function renderConversation(): void {
+    const keepFollow = followBottom
     exchanges.replaceChildren()
     panels.clear()
     let exchange: HTMLElement | undefined
@@ -223,19 +258,21 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       const text = element('p', 'leader-answer-text')
       const draft = element('section', 'leader-reply-draft')
       const draftText = element('p', 'leader-answer-text')
+      const clarifications = element('div', 'leader-answer-clarifications')
       const sources = element('div', 'leader-answer-sources')
       const actions = element('div', 'leader-answer-actions')
       draft.append(element('h3', '', '给家长的回复草稿'), draftText)
       status.setAttribute('role', 'status')
-      answer.append(element('h2', 'leader-reply-label', '助手回复'), status, text, draft, sources, actions)
+      answer.append(element('h2', 'leader-reply-label', '助手回复'), status, text, draft, clarifications, sources, actions)
       exchange.append(answer)
-      panels.set(turn.id, { status, text, draft, draftText, sources, actions })
+      panels.set(turn.id, { status, text, draft, draftText, clarifications, sources, actions })
       renderAnswer(turn)
       exchange = undefined
     }
     welcome.hidden = Boolean(activeId && !active) || exchanges.childElementCount > 0
     updateControls()
-    thread.scrollTop = thread.scrollHeight
+    if (keepFollow) scrollToLatest(true)
+    else updateJumpLatest()
   }
 
   function watchRun(turn: ConversationTurn, initial: RunSnapshot): void {
@@ -252,12 +289,13 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     }
 
     function showSnapshot(snapshot: RunSnapshot): void {
-      const follow = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 48
+      if (!nearBottom()) followBottom = false
       run = snapshot
       turn.run = snapshot
       turn.content = snapshot.text
       renderAnswer(turn)
-      if (follow) thread.scrollTop = thread.scrollHeight
+      if (followBottom) scrollToLatest(true)
+      else updateJumpLatest()
       updateControls()
       if (snapshot.status !== 'running') stop()
     }
@@ -308,6 +346,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     details.closeFeedback()
     tools.close()
     clearNotice()
+    followBottom = true
     if (!id) {
       newId = undefined
       drafts.delete('')
@@ -331,6 +370,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       active = conversation
       rememberChat(id)
       chatStatus.hidden = true
+      followBottom = true
       renderConversation()
       const runningTurn = conversation.turns.find((turn) => turn.run?.status === 'running')
       if (runningTurn?.run) watchRun(runningTurn, runningTurn.run)
@@ -383,6 +423,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
       const createdAt = new Date().toISOString()
       const turn: ConversationTurn = { id: turnId, role: 'twin', createdAt, content: '', run: snapshot }
       conversation.turns.push({ id: request.requestId, role: 'asker', createdAt, content }, turn)
+      followBottom = true
       renderConversation()
       watchRun(turn, snapshot)
       void refreshHistory()
@@ -432,6 +473,11 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
 
   setSidebarOpen(!narrowScreen.matches)
   narrowScreen.addEventListener('change', ({ matches }) => setSidebarOpen(!matches))
+  thread.addEventListener('scroll', () => {
+    followBottom = nearBottom()
+    updateJumpLatest()
+  }, { passive: true })
+  jumpLatest.addEventListener('click', () => scrollToLatest(true))
   sidebarToggle.addEventListener('click', () => {
     if (narrowScreen.matches && sidebarPanel.hidden) details.closeSource()
     setSidebarOpen(sidebarPanel.hidden)
@@ -500,6 +546,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     active = undefined
     conversations = []
     busy = loading = false
+    followBottom = true
     stopWatching?.()
     stopWatching = undefined
     details.closeSource()
@@ -511,6 +558,7 @@ export function mountEmployeeChat(root: HTMLElement, sessionExpired: () => void)
     pendingRequests.clear()
     question.value = sendError.textContent = chatStatus.textContent = ''
     chatStatus.hidden = true
+    jumpLatest.hidden = true
     renderHistory()
     renderConversation()
   }

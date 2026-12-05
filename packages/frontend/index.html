@@ -107,6 +107,8 @@
         </nav>
       </details>
     </aside>
+    <div class="leader-panel-resize" data-leader="resize-sidebar" role="separator" tabindex="0"
+      aria-label="调整对话栏宽度" aria-controls="leader-sidebar" aria-orientation="vertical"></div>
     <main class="leader-chat" aria-label="当前对话">
       <div class="leader-thread" data-leader="thread">
         <div class="leader-welcome" data-leader="welcome">
@@ -125,6 +127,7 @@
         <p class="leader-run-status" data-leader="chat-status" role="status" hidden></p>
         <div data-leader="exchanges"></div>
       </div>
+      <button type="button" class="leader-jump-latest" data-act="jump-latest" hidden>回到最新</button>
       <form class="leader-composer" data-leader="composer">
         <div class="leader-input-row">
           <textarea data-act="question" aria-label="输入问题" placeholder="输入你的问题…" rows="2" maxlength="4000"></textarea>
@@ -157,6 +160,8 @@
         <div data-leader="personal-content"></div>
       </div>
     </main>
+    <div class="leader-panel-resize" data-leader="resize-drawer" role="separator" tabindex="0"
+      aria-label="调整资料栏宽度" aria-controls="leader-drawer" aria-orientation="vertical"></div>
     <aside class="leader-drawer" id="leader-drawer" data-leader="drawer" aria-label="依据与原文" hidden>
       <div class="leader-drawer-head"><h2>依据与原文</h2><button type="button" class="leader-action" data-act="close-source" aria-label="关闭资料栏" title="关闭资料栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       <div class="leader-source" data-leader="source" role="status"></div>

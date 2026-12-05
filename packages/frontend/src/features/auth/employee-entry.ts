@@ -3,6 +3,31 @@ import { ApiRequestError, authApi, workbenchApi } from '../../api/client.js'
 import { requiredElement } from '../../components/workbench-dom.js'
 import { mountEmployeeChat } from '../chat/employee-chat.js'
 
+const passwordStrengthLevels = {
+  empty: { value: 0, label: '' },
+  weak: { value: 28, label: '弱' },
+  medium: { value: 60, label: '中等' },
+  strong: { value: 100, label: '强' },
+} as const
+
+function estimatePasswordStrength(password: string, accountName: string): keyof typeof passwordStrengthLevels {
+  if (!password) return 'empty'
+  const folded = password.normalize('NFKC').toLowerCase()
+  const characters = Array.from(folded.trim())
+  const distinct = new Set(characters).size
+  const stem = folded.trim().replace(/^[\p{N}\p{P}\p{S}]+|[\p{N}\p{P}\p{S}]+$/gu, '')
+  const usesAccountName = Boolean(stem && stem === accountName.trim().normalize('NFKC').toLowerCase())
+  const repeated = /^(.{1,16})\1+$/su.test(folded)
+  const commonWord = /^(?:password|passw0rd|passwd|qwerty|admin|welcome|letmein|iloveyou|密码)$/u.test(stem)
+  if (characters.length < 8 || distinct < 5 || repeated || commonWord || usesAccountName ||
+      (/^\p{N}+$/u.test(folded) && characters.length < 14)) return 'weak'
+  const containsLetter = /\p{L}/u.test(folded)
+  const containsDigitOrSymbol = /[\p{N}\p{P}\p{S}]/u.test(folded)
+  if (containsLetter && distinct >= 8 &&
+      (characters.length >= 16 || (characters.length >= 12 && containsDigitOrSymbol))) return 'strong'
+  return 'medium'
+}
+
 export function mountEmployeeWorkbench(root: HTMLElement): void {
   const entry = requiredElement(root, '[data-leader="entry"]')
   const header = requiredElement(root, '[data-leader="workbench-header"]')
@@ -23,6 +48,9 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
   const username = requiredElement<HTMLInputElement>(root, '[data-act="username"]')
   const password = requiredElement<HTMLInputElement>(root, '[data-act="password"]')
   const passwordToggle = requiredElement<HTMLButtonElement>(root, '[data-act="toggle-password"]')
+  const strength = requiredElement(root, '[data-leader="password-strength"]')
+  const meter = requiredElement<HTMLMeterElement>(strength, '[data-leader="password-meter"]')
+  const strengthLabel = requiredElement(strength, '[data-leader="password-strength-label"]')
   const signIn = requiredElement<HTMLButtonElement>(root, '[data-act="sign-in"]')
   const loginSpinner = requiredElement(root, '[data-leader="login-spinner"]')
   const loginButtonLabel = requiredElement(root, '[data-leader="login-button-label"]')
@@ -55,8 +83,20 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
 
   function showPassword(visible: boolean): void {
     password.type = visible ? 'text' : 'password'
-    passwordToggle.textContent = visible ? '隐藏' : '显示'
-    passwordToggle.setAttribute('aria-label', visible ? '隐藏密码' : '显示密码')
+    const label = visible ? '隐藏密码' : '显示密码'
+    passwordToggle.dataset.revealed = String(visible)
+    passwordToggle.setAttribute('aria-label', label)
+    passwordToggle.title = label
+  }
+
+  function updatePasswordStrength(): void {
+    const level = estimatePasswordStrength(password.value, username.value)
+    if (strength.dataset.level === level) return
+    const { value, label } = passwordStrengthLevels[level]
+    strength.dataset.level = level
+    meter.value = value
+    meter.setAttribute('aria-valuetext', label)
+    strengthLabel.textContent = label
   }
 
   function setFieldError(field: HTMLInputElement, message = ''): void {
@@ -99,6 +139,7 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
     updateIdentity()
     login.reset()
     showPassword(false)
+    updatePasswordStrength()
     setFieldError(username)
     setFieldError(password)
     setSubmitting(false)
@@ -111,6 +152,7 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
     authEpoch += 1
     password.value = ''
     showPassword(false)
+    updatePasswordStrength()
     entry.hidden = true
     header.hidden = workspace.hidden = false
     const name = user.displayName.trim()
@@ -125,8 +167,11 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
     field.addEventListener('input', () => {
       setFieldError(field)
       showLoginNotice()
+      updatePasswordStrength()
     })
   }
+  password.addEventListener('change', updatePasswordStrength)
+  login.addEventListener('focusin', updatePasswordStrength)
 
   login.addEventListener('submit', async (event) => {
     event.preventDefault()
@@ -154,6 +199,7 @@ export function mountEmployeeWorkbench(root: HTMLElement): void {
       showLoginNotice(error instanceof ApiRequestError ? error.message : '无法连接工作台，请重试。')
       if (error instanceof ApiRequestError && error.status === 401) {
         password.value = ''
+        updatePasswordStrength()
         password.focus()
       }
     } finally {

@@ -26,6 +26,11 @@ for (const weight of [400, 500, 600, 700]) {
     contentType: 'font/woff2',
   })
 }
+const loginArtwork = '/assets/login-artwork.jpg'
+staticAssets.set(loginArtwork, {
+  content: await readFile(new URL(`.${loginArtwork}`, import.meta.url)),
+  contentType: 'image/jpeg',
+})
 
 const port = Number(process.env.PORT ?? 3001)
 const upstream = process.env.WORKBENCH_API_UPSTREAM ? new URL(process.env.WORKBENCH_API_UPSTREAM) : undefined
